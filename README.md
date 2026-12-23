@@ -4,7 +4,8 @@ Checks over the network whether a device follows the
 [LXI specifications](https://public.lxistandard.org/specifications.html), and names the rule behind
 each fault. It does not replace the official conformance test.
 
-It is a prototype. So far it checks the web server, the welcome page and the identification document.
+It is a prototype. So far it checks the discovery with mDNS, the
+web server, the welcome page and the identification document.
 
 ## Setup
 
@@ -12,7 +13,10 @@ It is a prototype. So far it checks the web server, the welcome page and the ide
 
 ## Usage
 
-    docker run --rm lxi-validator 192.168.1.2
+    docker run --rm --network host lxi-validator 192.168.1.2
+
+The option `--network host` lets the container receive the answers of mDNS. It needs Linux, and the
+device in the same network.
 
 The numbers in the report are those of the rules in the LXI documents. The exit code is 1 if the
 device breaks a rule. A recommendation that it does not follow is only a warning.

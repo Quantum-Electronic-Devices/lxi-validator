@@ -1,12 +1,16 @@
+import socket
 import ssl
+import struct
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import BaseRequestHandler, UDPServer
 from typing import NamedTuple
 
 import pytest
 import trustme
 
+from lxi_validator import mdns
 from lxi_validator.__main__ import CHECKS
 from lxi_validator.checks import Result, run
 from lxi_validator.device import Device
@@ -23,13 +27,22 @@ DOCUMENT = f"""<?xml version="1.0" encoding="UTF-8"?>
 <SerialNumber>42</SerialNumber>
 <FirmwareRevision>1.0</FirmwareRevision>
 <Interface InterfaceType="LXI">
-<InstrumentAddressString>TCPIP::192.168.1.2::hislip0::INSTR</InstrumentAddressString>
+<InstrumentAddressString>TCPIP::192.168.1.2::hislip0,HISLIP::INSTR</InstrumentAddressString>
 <Hostname>example.local</Hostname>
 <IPAddress>192.168.1.2</IPAddress>
 </Interface>
 <LXIVersion>1.6</LXIVersion>
-<LXIExtendedFunctions><Function FunctionName="LXI HiSLIP" Version="1.4"/></LXIExtendedFunctions>
+<LXIExtendedFunctions>
+<Function FunctionName="LXI HiSLIP" Version="1.4"><Port>HISLIP</Port></Function>
+</LXIExtendedFunctions>
 </LXIDevice>"""
+ENTRIES = (
+    b"txtvers=1",
+    b"Manufacturer=Example Maker",
+    b"Model=Model 1",
+    b"SerialNumber=42",
+    b"FirmwareVersion=1.0",
+)
 PAGE = """<!DOCTYPE html>
 <html><head><title>LXI – Example Maker-Model 1-42</title></head><body>
 <img src="logo.png" alt="LXI">
@@ -56,6 +69,35 @@ class Reply(NamedTuple):
     body: str | bytes
 
 
+class FakeService:
+    """What the device announces about one service. None leaves a record out."""
+
+    def __init__(self, type: str, port: int, *entries: bytes) -> None:
+        self.type = type
+        self.name = b"On the left table"
+        self.hostname = b"example.local"
+        self.port: int | None = port
+        self.address: str | None = "127.0.0.1"
+        self.txt: list[bytes] | None = list(entries)
+
+    def answer(self, name: bytes, type: int) -> bytes | None:
+        """Return the data of the record with this name and type, or None."""
+        full_name = _name(self.name, *self.type.encode().split(b"."), b"local")
+        if (name, type) == (_name(*self.type.encode().split(b"."), b"local"), 12):
+            return full_name
+        if (name, type) == (full_name, 33) and self.port is not None:
+            return struct.pack("!3H", 0, 0, self.port) + _name(*self.hostname.split(b"."))
+        if (name, type) == (full_name, 16) and self.txt is not None:
+            return b"".join(bytes([len(text)]) + text for text in self.txt or [b""])
+        if (name, type) == (_name(*self.hostname.split(b".")), 1) and self.address is not None:
+            return socket.inet_aton(self.address)
+        return None
+
+
+def _name(*labels: bytes) -> bytes:
+    return b"".join(bytes([len(label)]) + label for label in labels) + b"\0"
+
+
 class FakeDevice:
     """A web server on this computer that follows all rules, until a test changes an answer."""
 
@@ -72,6 +114,16 @@ class FakeDevice:
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
         self.http = self._start(encrypted=False)
+        # Stands in for the HiSLIP server, because the checks only connect to its port
+        self.hislip = socket.create_server(("127.0.0.1", 0))
+        hislip_port = self.hislip.getsockname()[1]
+        self.replace("GET /lxi/identification", "HISLIP", str(hislip_port))
+        self.services = {
+            "http": FakeService("_http._tcp", self.http.server_port),
+            "lxi": FakeService("_lxi._tcp", self.http.server_port, *ENTRIES),
+            "hislip": FakeService("_hislip._tcp", hislip_port, *ENTRIES),
+        }
+        self.mdns = self._start_mdns()
 
     def replace(self, request: str, old: str, new: str) -> None:
         """Change a part of the answer to a request."""
@@ -91,9 +143,29 @@ class FakeDevice:
         return {result.check.id: result for result in await run(CHECKS, device, known_faults)}
 
     def close(self) -> None:
-        for server in (self.https, self.http):
+        self.hislip.close()
+        for server in (self.https, self.http, self.mdns):
             server.shutdown()
             server.server_close()
+
+    def _start_mdns(self) -> UDPServer:
+        fake = self
+
+        class Handler(BaseRequestHandler):
+            def handle(self) -> None:
+                packet, sock = self.request
+                name, type = packet[12:-4], struct.unpack("!2H", packet[-4:])[0]
+                found = (service.answer(name, type) for service in fake.services.values())
+                for data in dict.fromkeys(found):
+                    if data is not None:
+                        header = packet[:2] + struct.pack("!5H", 0x8400, 1, 1, 0, 0)
+                        # The name of the record is a pointer to the one in the question
+                        record = struct.pack("!3HIH", 0xC00C, type, 1, 10, len(data)) + data
+                        sock.sendto(header + packet[12:] + record, self.client_address)
+
+        server = UDPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
+        return server
 
     def _start(self, *, encrypted: bool) -> ThreadingHTTPServer:
         fake = self
@@ -135,7 +207,10 @@ class FakeDevice:
 
 
 @pytest.fixture
-def fake() -> Iterator[FakeDevice]:
+def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDevice]:
+    # The fake device answers at once
+    monkeypatch.setattr(mdns, "_WAIT", 0.05)
     fake = FakeDevice()
+    monkeypatch.setattr(mdns, "MDNS_ADDRESS", fake.mdns.server_address)
     yield fake
     fake.close()
