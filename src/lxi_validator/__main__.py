@@ -1,0 +1,71 @@
+"""The command line."""
+
+import argparse
+import asyncio
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import identification, web
+from .checks import Status, run
+from .device import HTTP_PORT, HTTPS_PORT, Device
+from .report import format_text, write_junit
+
+CHECKS = [*identification.registry.checks, *web.registry.checks]
+
+
+def main(arguments: Sequence[str] | None = None) -> int:
+    """Check a device. Return 0 if it breaks no rule, and 1 if it does."""
+    parser = argparse.ArgumentParser(
+        prog="lxi-validator",
+        description="Check whether a device follows the LXI specifications.",
+    )
+    parser.add_argument("host", help="the address or the name of the device")
+    parser.add_argument("--https-port", type=int, default=HTTPS_PORT, metavar="PORT")
+    parser.add_argument("--http-port", type=int, default=HTTP_PORT, metavar="PORT")
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=10,
+        metavar="SECONDS",
+        help="how long to wait for an answer (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--known-faults",
+        type=Path,
+        metavar="FILE",
+        help="a text file with the checks that the device does not pass yet, one number per line",
+    )
+    parser.add_argument(
+        "--junit", type=Path, metavar="FILE", help="also write the results in the JUnit format"
+    )
+    options = parser.parse_args(arguments)
+    known_faults = set()
+    if options.known_faults is not None:
+        try:
+            known_faults = _read_known_faults(options.known_faults)
+        except (OSError, UnicodeDecodeError) as error:
+            parser.error(f"can't read the known faults: {error}")
+        unknown = known_faults - {check.id for check in CHECKS}
+        if unknown:
+            parser.error(f"there are no checks with the numbers {', '.join(sorted(unknown))}")
+    device = Device(
+        options.host,
+        https_port=options.https_port,
+        http_port=options.http_port,
+        timeout=options.timeout,
+    )
+    results = asyncio.run(run(CHECKS, device, known_faults))
+    print(format_text(results))
+    if options.junit is not None:
+        write_junit(results, options.junit)
+    return int(any(result.status is Status.FAILED for result in results))
+
+
+def _read_known_faults(path: Path) -> set[str]:
+    """Read the numbers of the checks. The rest of a line after # is a comment."""
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return {number for line in lines if (number := line.partition("#")[0].strip())}
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

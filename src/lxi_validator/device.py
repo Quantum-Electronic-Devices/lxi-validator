@@ -1,0 +1,121 @@
+"""The device under test, as seen from the network."""
+
+import ssl
+from collections.abc import Collection
+from dataclasses import dataclass
+
+import httpx
+
+HTTP_PORT = 80
+HTTPS_PORT = 443
+
+_MAX_BODY_BYTES = 8 << 20
+_MAX_REDIRECTS = 5
+
+
+class NoAnswer(Exception):
+    """The device did not answer a request, or not in a usable way."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    url: str
+    """The address of the last request, after all redirections."""
+    status: int
+    http_version: str
+    content_type: str
+    """Without parameters such as charset."""
+    charset: str | None
+    body: bytes
+
+
+class Device:
+    """Sends requests to the device and keeps the answers, because many checks need the same."""
+
+    def __init__(
+        self,
+        host: str,
+        *,
+        https_port: int = HTTPS_PORT,
+        http_port: int = HTTP_PORT,
+        timeout: float = 10,
+    ) -> None:
+        self.host = host
+        self.https_port = https_port
+        self.http_port = http_port
+        self.timeout = timeout
+        self._answers: dict[str, Answer | NoAnswer] = {}
+
+    def url(self, path: str, *, encrypted: bool = True) -> str:
+        """Return the address of a path on the device."""
+        scheme, port = ("https", self.https_port) if encrypted else ("http", self.http_port)
+        return str(httpx.URL(scheme=scheme, host=self.host, port=port, path=path))
+
+    async def get(self, url: str) -> Answer:
+        """Return the answer to a GET request, after redirections. Raises NoAnswer."""
+        if url not in self._answers:
+            try:
+                self._answers[url] = await self.request("GET", url)
+            except NoAnswer as error:
+                self._answers[url] = error
+        answer = self._answers[url]
+        if isinstance(answer, NoAnswer):
+            raise NoAnswer(str(answer))
+        return answer
+
+    async def request(self, method: str, url: str, *, http2: bool = False) -> Answer:
+        """Send a request without a login. Raises NoAnswer."""
+        try:
+            async with (
+                httpx.AsyncClient(
+                    verify=insecure_context(),
+                    http2=http2,
+                    timeout=self.timeout,
+                    follow_redirects=True,
+                    max_redirects=_MAX_REDIRECTS,
+                    # The device is on the local network, so a proxy would not find it
+                    trust_env=False,
+                ) as client,
+                client.stream(method, url) as response,
+            ):
+                body = b""
+                async for chunk in response.aiter_bytes():
+                    body += chunk
+                    if len(body) > _MAX_BODY_BYTES:
+                        raise NoAnswer(f"The answer of {url} is too long")
+        except (httpx.HTTPError, httpx.InvalidURL) as error:
+            raise NoAnswer(f"{method} {url}: {error or type(error).__name__}") from error
+        return Answer(
+            url=str(response.url),
+            status=response.status_code,
+            http_version=response.http_version,
+            content_type=response.headers.get("content-type", "").partition(";")[0].strip().lower(),
+            charset=response.charset_encoding,
+            body=body,
+        )
+
+    def localize(self, url: str, own_names: Collection[str]) -> str | None:
+        """Replace a name of the device in a URL by the one that this program uses for it.
+
+        The names of the device may be unknown to the computer that runs the check. Returns None
+        if the URL is not absolute or belongs to something else.
+        """
+        try:
+            parsed = httpx.URL(url)
+        except httpx.InvalidURL:
+            return None
+        if parsed.scheme not in ("http", "https"):
+            return None
+        names = {name.lower().rstrip(".") for name in (*own_names, self.host)}
+        names |= {f"{name}.local" for name in names}
+        if parsed.host.rstrip(".") not in names:
+            return None
+        return str(parsed.copy_with(host=self.host))
+
+
+def insecure_context() -> ssl.SSLContext:
+    """Accept any certificate: most devices sign their own, which LXI allows."""
+    context = ssl.create_default_context()
+    context.check_hostname = False
+    context.verify_mode = ssl.CERT_NONE
+    return context
