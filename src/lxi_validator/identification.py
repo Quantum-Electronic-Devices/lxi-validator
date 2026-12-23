@@ -36,7 +36,7 @@ _EXTENDED_FUNCTIONS = {
     "LXI Wired Trigger Bus",
 }
 _HISLIP_ADDRESS = re.compile(
-    r"TCPIP::(?:[^:@\s]*@)?(?:\[[^]\s]+\]|[^:\s]+)::hislip[^:,\s]*(?:,(?P<port>\d+))?(?:::INSTR)?",
+    r"TCPIP::(?:[^:@\s]*@)?(?:\[[^]\s]+\]|[^:\s]+)::(?P<sub_address>hislip[^:,\s]*)(?:,(?P<port>\d+))?(?:::INSTR)?",
     re.IGNORECASE,
 )
 
@@ -212,9 +212,17 @@ async def _load_document_with_hislip(device: Device) -> Document:
     return document
 
 
+def find_hislip_addresses(text: str) -> list[tuple[str, int]]:
+    """Return the sub-addresses and ports of all HiSLIP addresses in a text."""
+    return [
+        (match["sub_address"], int(match["port"] or _HISLIP_PORT))
+        for match in _HISLIP_ADDRESS.finditer(text)
+    ]
+
+
 def find_hislip_ports(text: str) -> set[int]:
     """Return the ports of all HiSLIP addresses in a text."""
-    return {int(match["port"] or _HISLIP_PORT) for match in _HISLIP_ADDRESS.finditer(text)}
+    return {port for _, port in find_hislip_addresses(text)}
 
 
 async def _get(device: Device, path: str) -> Answer:

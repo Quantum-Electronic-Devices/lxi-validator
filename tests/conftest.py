@@ -9,8 +9,9 @@ from typing import NamedTuple
 
 import pytest
 import trustme
+from fake_hislip import FakeHislip
 
-from lxi_validator import mdns
+from lxi_validator import hislip_checks, mdns
 from lxi_validator.__main__ import CHECKS
 from lxi_validator.checks import Result, run
 from lxi_validator.device import Device
@@ -114,14 +115,12 @@ class FakeDevice:
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
         self.http = self._start(encrypted=False)
-        # Stands in for the HiSLIP server, because the checks only connect to its port
-        self.hislip = socket.create_server(("127.0.0.1", 0))
-        hislip_port = self.hislip.getsockname()[1]
-        self.replace("GET /lxi/identification", "HISLIP", str(hislip_port))
+        self.hislip = FakeHislip()
+        self.replace("GET /lxi/identification", "HISLIP", str(self.hislip.port))
         self.services = {
             "http": FakeService("_http._tcp", self.http.server_port),
             "lxi": FakeService("_lxi._tcp", self.http.server_port, *ENTRIES),
-            "hislip": FakeService("_hislip._tcp", hislip_port, *ENTRIES),
+            "hislip": FakeService("_hislip._tcp", self.hislip.port, *ENTRIES),
         }
         self.mdns = self._start_mdns()
 
@@ -210,6 +209,7 @@ class FakeDevice:
 def fake(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeDevice]:
     # The fake device answers at once
     monkeypatch.setattr(mdns, "_WAIT", 0.05)
+    monkeypatch.setattr(hislip_checks, "_SILENCE_SECONDS", 0.05)
     fake = FakeDevice()
     monkeypatch.setattr(mdns, "MDNS_ADDRESS", fake.mdns.server_address)
     yield fake
