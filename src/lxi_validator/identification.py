@@ -23,6 +23,7 @@ _SCHEMA_PATH = "/lxi/schemas/InstrumentIdentification/2.0"
 _OLD_SCHEMA_PATH = "/InstrumentIdentification/2.0"
 
 HISLIP = "LXI HiSLIP"
+SECURITY = "LXI Security"
 _HISLIP_PORT = 4880
 _EXTENDED_FUNCTIONS = {
     "LXI Clock Synchronization",

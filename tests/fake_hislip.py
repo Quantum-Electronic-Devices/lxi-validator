@@ -1,16 +1,21 @@
 """A small HiSLIP server that follows the rules, except for the faults that a test turns on."""
 
 import asyncio
+import ssl
 import struct
 import threading
 from collections.abc import Callable
+from contextlib import suppress
+from functools import partial
 
 _HEADER = struct.Struct("!2sBBIQ")
 _FIRST_ID = 0xFFFFFF00
 
 
 class FakeHislip:
-    def __init__(self) -> None:
+    def __init__(self, context: ssl.SSLContext) -> None:
+        self.context = context
+        self.mechanisms = "ANONYMOUS PLAIN SCRAM-SHA-256"
         self.faults: set[str] = set()
         self.first_control_code = 0
         self.sub_addresses: set[bytes] = set()
@@ -42,50 +47,73 @@ class FakeHislip:
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         session = None
+        connection = _Connection(reader, writer)
         try:
-            type, _, parameter, payload = await _read(reader)
+            type, _, parameter, payload = await connection.receive()
             if type == 0:
                 self.sub_addresses.add(payload)
-                session = _Session(self, writer)
+                session = _Session(self, connection)
                 number = len(self._sessions) + 1
                 self._sessions[number] = session
                 version = 0x0101 if "old version" in self.faults else 0x0200
                 if "ignores version" not in self.faults:
                     version = min(version, parameter >> 16)
-                writer.write(_pack(1, self.first_control_code, version << 16 | number))
+                connection.write(_pack(1, self.first_control_code, version << 16 | number))
                 receive = session.receive
             else:
                 owner = self._sessions[parameter & 0xFFFF]
-                owner.asynchronous = writer
-                writer.write(_pack(18))
+                owner.asynchronous = connection
+                connection.write(_pack(18, int("no encryption" not in self.faults)))
                 receive = owner.receive_asynchronous
             while True:
-                await self._handle(receive, reader, writer)
+                await self._handle(receive, connection)
         except (asyncio.IncompleteReadError, OSError):
             pass
         finally:
             if session is not None and "locks stay" not in self.faults:
                 session.release_all()
-            writer.close()
+            connection.close()
 
     async def _handle(
         self,
         receive: Callable[[int, int, int, bytes], bool],
-        reader: asyncio.StreamReader,
-        writer: asyncio.StreamWriter,
+        connection: "_Connection",
     ) -> None:
         try:
-            type, code, parameter, payload = await _read(reader)
+            type, code, parameter, payload = await connection.receive()
         except ValueError:
             if "accepts any header" in self.faults:
                 return
             for session in self._sessions.values():
-                if writer is session.synchronous and session.asynchronous is not None:
+                if connection is session.synchronous and session.asynchronous is not None:
                     session.asynchronous.write(_pack(2, 1))
-            writer.write(_pack(2, 1))
+            connection.write(_pack(2, 1))
             raise ConnectionAbortedError from None
+        if type in (28, 29, 31, 32):
+            await self._switch_encryption(type, connection)
+            return
+        if (
+            self.first_control_code & 0b110
+            and not connection.is_encrypted
+            and type != 15
+            and "encryption is optional" not in self.faults
+        ):
+            connection.write(_pack(2, 5))
+            raise ConnectionAbortedError
         if not receive(type, code, parameter, payload) and "ignores messages" not in self.faults:
-            writer.write(_pack(3, 3 if type >= 128 else 1))
+            connection.write(_pack(3, 3 if type >= 128 else 1))
+
+    async def _switch_encryption(self, type: int, connection: "_Connection") -> None:
+        fault = "refuses encryption" if type == 29 else "keeps encryption"
+        if type in (29, 32):
+            is_possible = fault not in self.faults
+            connection.write(_pack(type + 1, 1 if is_possible else 3))
+            if not is_possible:
+                return
+        if type in (28, 29):
+            await connection.start_tls(self.context)
+        else:
+            await connection.end_tls()
 
     def is_blocked(self, session: "_Session") -> bool:
         if "ignores locks" in self.faults:
@@ -96,14 +124,15 @@ class FakeHislip:
 
 
 class _Session:
-    def __init__(self, server: FakeHislip, synchronous: asyncio.StreamWriter) -> None:
+    def __init__(self, server: FakeHislip, synchronous: "_Connection") -> None:
         self._server = server
         self.synchronous = synchronous
-        self.asynchronous: asyncio.StreamWriter | None = None
+        self.asynchronous: _Connection | None = None
         self._waiting: list[tuple[int, bytes]] = []
         self._last_id = 0
         self._has_answer = False
         self._sre = 0
+        self._mechanism = ""
         self._is_overlapped = False
         self._is_clearing = False
         self._next_answer_id = _FIRST_ID
@@ -121,6 +150,16 @@ class _Session:
             self.synchronous.write(_pack(9, int(self._is_overlapped)))
             if "keeps answer" in self._server.faults:
                 self._answer(_FIRST_ID, "Example Maker,Model 1,42,1.0")
+        elif type == 34:
+            self.synchronous.write(_pack(35, payload=self._server.mechanisms.encode()))
+        elif type == 36:
+            self._mechanism = payload.decode()
+            if self._mechanism not in self._server.mechanisms.split():
+                is_wrong = "wrong login error" in self._server.faults
+                self.synchronous.write(_pack(3, 0 if is_wrong else 5))
+        elif type == 37:
+            is_accepted = self._mechanism == "ANONYMOUS" or "any login" in self._server.faults
+            self.synchronous.write(_pack(38, int(is_accepted)))
         else:
             return False
         return True
@@ -231,11 +270,70 @@ class _Session:
             pass
 
 
-async def _read(reader: asyncio.StreamReader) -> tuple[int, int, int, bytes]:
-    prologue, type, code, parameter, size = _HEADER.unpack(await reader.readexactly(_HEADER.size))
-    if prologue != b"HS":
-        raise ValueError(prologue)
-    return type, code, parameter, await reader.readexactly(size)
+class _Connection:
+    """A TCP connection that can switch TLS on and off."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self._reader = reader
+        self._writer = writer
+        self._tls: ssl.SSLObject | None = None
+        self._input = ssl.MemoryBIO()
+        self._output = ssl.MemoryBIO()
+
+    @property
+    def is_encrypted(self) -> bool:
+        return self._tls is not None
+
+    def write(self, data: bytes) -> None:
+        if self._tls is not None:
+            self._tls.write(data)
+            data = self._output.read()
+        self._writer.write(data)
+
+    async def receive(self) -> tuple[int, int, int, bytes]:
+        header = await self._read(_HEADER.size)
+        prologue, type, code, parameter, size = _HEADER.unpack(header)
+        if prologue != b"HS":
+            raise ValueError(prologue)
+        return type, code, parameter, await self._read(size)
+
+    async def start_tls(self, context: ssl.SSLContext) -> None:
+        tls = context.wrap_bio(self._input, self._output, server_side=True)
+        await self._run(tls.do_handshake)
+        self._tls = tls
+
+    async def end_tls(self) -> None:
+        assert self._tls is not None
+        await self._run(self._tls.unwrap)
+        self._tls = None
+
+    def close(self) -> None:
+        if self._tls is not None:
+            # Tells the client about the end, without waiting for its answer
+            with suppress(ssl.SSLError):
+                self._tls.unwrap()
+            self._writer.write(self._output.read())
+        self._writer.close()
+
+    async def _read(self, size: int) -> bytes:
+        data = b""
+        while self._tls is not None and len(data) < size:
+            received = await self._run(partial(self._tls.read, size - len(data)))
+            if not received:
+                raise asyncio.IncompleteReadError(data, size)
+            data += received
+        return data if self._tls is not None else await self._reader.readexactly(size)
+
+    async def _run[T](self, operation: Callable[[], T]) -> T:
+        while True:
+            try:
+                return operation()
+            except ssl.SSLWantReadError:
+                self._writer.write(self._output.read())
+                # One byte at a time, so that nothing from after the end of TLS is lost
+                self._input.write(await self._reader.readexactly(1))
+            finally:
+                self._writer.write(self._output.read())
 
 
 def _pack(type: int, code: int = 0, parameter: int = 0, payload: bytes = b"") -> bytes:

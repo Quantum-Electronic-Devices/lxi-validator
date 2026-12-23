@@ -1,13 +1,16 @@
-"""A HiSLIP client for the checks (IVI-6.1, version 2.0, without encryption)."""
+"""A HiSLIP client for the checks (IVI-6.1, version 2.0)."""
 
 import asyncio
+import ssl
 import struct
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
+from functools import partial
 
 from .checks import Failed, Skipped
+from .device import insecure_context
 
 VERSION_1_0 = 0x0100
 VERSION_1_1 = 0x0101
@@ -15,6 +18,9 @@ VERSION_2_0 = 0x0200
 # The control code of the messages that set up the connection or clear the device
 OVERLAPPED = 1
 _ENCRYPTION_IS_REQUIRED = 0b110
+_CAN_ENCRYPT = 1
+# The answer to a request to switch the encryption
+_SWITCH_IS_POSSIBLE = 1
 
 _HEADER = struct.Struct("!2sBBIQ")
 _PROLOGUE = b"HS"
@@ -52,6 +58,17 @@ class MessageType(IntEnum):
     ASYNC_DEVICE_CLEAR_ACKNOWLEDGE = 23
     ASYNC_LOCK_INFO = 24
     ASYNC_LOCK_INFO_RESPONSE = 25
+    START_TLS = 28
+    ASYNC_START_TLS = 29
+    ASYNC_START_TLS_RESPONSE = 30
+    END_TLS = 31
+    ASYNC_END_TLS = 32
+    ASYNC_END_TLS_RESPONSE = 33
+    GET_SASL_MECHANISM_LIST = 34
+    GET_SASL_MECHANISM_LIST_RESPONSE = 35
+    AUTHENTICATION_START = 36
+    AUTHENTICATION_EXCHANGE = 37
+    AUTHENTICATION_RESULT = 38
 
 
 @dataclass(frozen=True)
@@ -83,11 +100,45 @@ class Channel:
         self._reader = reader
         self._writer = writer
         self._seconds = seconds
+        # asyncio can't end TLS without closing the connection, so the channel runs it by itself
+        self._tls: ssl.SSLObject | None = None
+        self._encrypted_input = ssl.MemoryBIO()
+        self._encrypted_output = ssl.MemoryBIO()
+        # What came after the end of the encryption
+        self._rest = b""
+
+    async def start_tls(self) -> None:
+        """Encrypt everything from now on."""
+        self._encrypted_input = ssl.MemoryBIO()
+        self._encrypted_output = ssl.MemoryBIO()
+        tls = insecure_context().wrap_bio(self._encrypted_input, self._encrypted_output)
+        try:
+            async with asyncio.timeout(self._seconds):
+                await self._run_tls(tls.do_handshake)
+        except OSError as error:
+            raise Failed(f"The encryption does not start: {str(error) or 'timeout'}") from error
+        self._tls = tls
+
+    async def end_tls(self) -> None:
+        """Continue without encryption, once the device has ended it too."""
+        assert self._tls is not None
+        try:
+            async with asyncio.timeout(self._seconds):
+                await self._run_tls(self._tls.unwrap)
+        except OSError as error:
+            raise Failed(f"The encryption does not end: {str(error) or 'timeout'}") from error
+        self._tls = None
+        self._rest = self._encrypted_input.read()
 
     async def send(self, message: Message | bytes) -> None:
-        self._writer.write(bytes(message))
+        data = bytes(message)
         try:
-            await self._writer.drain()
+            if self._tls is None:
+                self._writer.write(data)
+                await self._writer.drain()
+            else:
+                tls = self._tls
+                await self._run_tls(lambda: tls.write(data))
         except OSError as error:
             raise Failed(f"The device closed the connection: {error}") from error
 
@@ -99,13 +150,13 @@ class Channel:
         """
         async with asyncio.timeout(self._seconds if seconds is None else seconds):
             try:
-                header = await self._reader.readexactly(_HEADER.size)
+                header = await self._read(_HEADER.size)
                 prologue, type, control_code, parameter, size = _HEADER.unpack(header)
                 if prologue != _PROLOGUE:
                     raise Failed(f"A message of the device begins with {prologue!r}")
                 if size > _MAX_PAYLOAD:
                     raise Failed(f"A message of the device has {size} bytes")
-                payload = await self._reader.readexactly(size)
+                payload = await self._read(size)
             except (OSError, asyncio.IncompleteReadError) as error:
                 if isinstance(error, TimeoutError):
                     raise
@@ -129,6 +180,38 @@ class Channel:
     def close(self) -> None:
         self._writer.close()
 
+    async def _read(self, size: int) -> bytes:
+        if self._tls is None:
+            data, self._rest = self._rest[:size], self._rest[size:]
+            return data + await self._reader.readexactly(size - len(data))
+        tls = self._tls
+        data = b""
+        while len(data) < size:
+            received = await self._run_tls(partial(tls.read, size - len(data)))
+            if not received:
+                raise asyncio.IncompleteReadError(data, size)
+            data += received
+        return data
+
+    async def _run_tls[T](self, operation: Callable[[], T]) -> T:
+        """Repeat an operation until it has got all it needs from the device."""
+        while True:
+            try:
+                result = operation()
+            except ssl.SSLWantReadError:
+                await self._send_encrypted()
+                if received := await self._reader.read(1 << 16):
+                    self._encrypted_input.write(received)
+                else:
+                    self._encrypted_input.write_eof()
+            else:
+                await self._send_encrypted()
+                return result
+
+    async def _send_encrypted(self) -> None:
+        self._writer.write(self._encrypted_output.read())
+        await self._writer.drain()
+
 
 @dataclass
 class Client:
@@ -139,6 +222,8 @@ class Client:
     version: int
     """The version of the protocol that the device chose."""
     is_overlapped: bool
+    requires_encryption: bool
+    can_encrypt: bool
     service_requests: list[int] = field(default_factory=list)
     """The status bytes that the device sent without being asked."""
     _next_id: int = _FIRST_ID
@@ -255,6 +340,48 @@ class Client:
             raise Failed(f"The size of the device has {len(answer.payload)} bytes instead of 8")
         return int.from_bytes(answer.payload, "big")
 
+    async def encrypt(self) -> None:
+        await self._switch_encryption(
+            MessageType.ASYNC_START_TLS, MessageType.ASYNC_START_TLS_RESPONSE
+        )
+        await self.asynchronous.start_tls()
+        await self.synchronous.send(Message(MessageType.START_TLS))
+        await self.synchronous.start_tls()
+
+    async def end_encryption(self) -> None:
+        await self._switch_encryption(MessageType.ASYNC_END_TLS, MessageType.ASYNC_END_TLS_RESPONSE)
+        await self.asynchronous.end_tls()
+        await self.synchronous.send(Message(MessageType.END_TLS))
+        await self.synchronous.end_tls()
+
+    async def _switch_encryption(self, request: MessageType, response: MessageType) -> None:
+        payload = self._last_answer_id.to_bytes(4, "big")
+        message = Message(request, self._take_delivered(), self._last_id, payload)
+        code = (await self._ask(message, response)).control_code
+        if code != _SWITCH_IS_POSSIBLE:
+            raise Failed(f"The device answers {request.name} with code {code}")
+
+    async def read_mechanisms(self) -> list[str]:
+        """Return the ways to log in. The connection must be encrypted."""
+        await self.synchronous.send(Message(MessageType.GET_SASL_MECHANISM_LIST))
+        answer = await self.synchronous.expect(MessageType.GET_SASL_MECHANISM_LIST_RESPONSE)
+        return answer.payload.decode("latin-1").split()
+
+    async def log_in(self, mechanism: str, data: bytes) -> bool:
+        """Return whether the device accepts the login."""
+        await self.synchronous.send(
+            Message(MessageType.AUTHENTICATION_START, payload=mechanism.encode())
+        )
+        await self.synchronous.send(Message(MessageType.AUTHENTICATION_EXCHANGE, payload=data))
+        result = await self.synchronous.expect(MessageType.AUTHENTICATION_RESULT)
+        return bool(result.control_code & 1)
+
+    async def log_in_anonymously(self) -> None:
+        if "ANONYMOUS" not in await self.read_mechanisms() or not await self.log_in(
+            "ANONYMOUS", b"lxi-validator"
+        ):
+            raise Skipped("The device wants a user and a password, which the validator can't send")
+
     def close(self) -> None:
         self.synchronous.close()
         self.asynchronous.close()
@@ -286,7 +413,13 @@ async def open_channel(host: str, port: int, seconds: float) -> Channel:
 
 @asynccontextmanager
 async def connect(
-    host: str, port: int, sub_address: str, seconds: float, version: int = VERSION_2_0
+    host: str,
+    port: int,
+    sub_address: str,
+    seconds: float,
+    *,
+    version: int = VERSION_2_0,
+    encrypt_if_required: bool = True,
 ) -> AsyncIterator[Client]:
     """Connect to a device, as a client that knows HiSLIP up to this version."""
     synchronous = await open_channel(host, port, seconds)
@@ -295,8 +428,6 @@ async def connect(
             Message(MessageType.INITIALIZE, 0, version << 16 | _VENDOR, sub_address.encode())
         )
         answer = await synchronous.expect(MessageType.INITIALIZE_RESPONSE)
-        if answer.control_code & _ENCRYPTION_IS_REQUIRED:
-            raise Skipped("The device requires encryption, which the validator does not know yet")
         asynchronous = await open_channel(host, port, seconds)
     except BaseException:
         synchronous.close()
@@ -306,10 +437,16 @@ async def connect(
         asynchronous,
         version=answer.parameter >> 16,
         is_overlapped=bool(answer.control_code & OVERLAPPED),
+        requires_encryption=bool(answer.control_code & _ENCRYPTION_IS_REQUIRED),
+        can_encrypt=False,
     )
     try:
         await asynchronous.send(Message(MessageType.ASYNC_INITIALIZE, 0, answer.parameter & 0xFFFF))
-        await asynchronous.expect(MessageType.ASYNC_INITIALIZE_RESPONSE)
+        answer = await asynchronous.expect(MessageType.ASYNC_INITIALIZE_RESPONSE)
+        client.can_encrypt = bool(answer.control_code & _CAN_ENCRYPT)
+        if client.requires_encryption and encrypt_if_required:
+            await client.encrypt()
+            await client.log_in_anonymously()
         yield client
     finally:
         client.close()

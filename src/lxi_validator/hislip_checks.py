@@ -4,7 +4,9 @@ They follow the LXI Test Procedures. The commands *IDN?, *OPC? and *SRE are the 
 and they lock the device for a short time.
 """
 
-from contextlib import AbstractAsyncContextManager
+import secrets
+from collections.abc import AsyncIterator
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
 from .checks import Failed, Registry, Skipped
 from .device import Device
@@ -17,7 +19,7 @@ from .hislip import (
     MessageType,
     connect,
 )
-from .identification import HISLIP, find_hislip_addresses, load_document
+from .identification import HISLIP, SECURITY, find_hislip_addresses, load_document
 
 _DEFAULT_ADDRESS = ("hislip0", 4880)
 _MESSAGE_AVAILABLE = 0x10
@@ -27,6 +29,8 @@ _SILENCE_SECONDS = 0.5
 # Numbers without a meaning in HiSLIP: one that is reserved, and one for makers
 _UNKNOWN_TYPES = {100: 1, 200: 3}
 _KEY = "lxi-validator"
+# The code of Error for a refused login, and of FatalError for a missing encryption
+_SECURITY_ERROR = 5
 
 registry = Registry()
 
@@ -40,10 +44,17 @@ async def _find_address(device: Device) -> tuple[str, int]:
 
 
 async def _connect(
-    device: Device, version: int = VERSION_2_0
+    device: Device, *, version: int = VERSION_2_0, encrypt_if_required: bool = True
 ) -> AbstractAsyncContextManager[Client]:
     sub_address, port = await _find_address(device)
-    return connect(device.host, port, sub_address, device.timeout, version)
+    return connect(
+        device.host,
+        port,
+        sub_address,
+        device.timeout,
+        version=version,
+        encrypt_if_required=encrypt_if_required,
+    )
 
 
 def _expect(what: str, actual: object, wanted: object) -> None:
@@ -82,8 +93,11 @@ async def _version(device: Device) -> None:
 
 @registry.rule("20.6.1-old-clients", "Clients with HiSLIP 1.0 and 1.1 can still connect")
 async def _old_clients(device: Device) -> None:
+    async with await _connect(device, encrypt_if_required=False) as client:
+        if client.requires_encryption:
+            raise Skipped("The device requires encryption, which these clients don't have")
     for version in (VERSION_1_0, VERSION_1_1):
-        async with await _connect(device, version) as client:
+        async with await _connect(device, version=version) as client:
             if client.version > version:
                 raise Failed(
                     f"A client with {_format_version(version)} gets "
@@ -244,3 +258,70 @@ async def _damaged_header(device: Device) -> None:
         except TimeoutError:
             pass
         raise Failed("The device keeps the connection open")
+
+
+@registry.rule("20.6.1-encryption", "A client can encrypt the connection")
+async def _encryption(device: Device) -> None:
+    async with _connect_encrypted(device) as client:
+        await client.log_in_anonymously()
+        await _expect_identity(client)
+        await client.read_status()
+
+
+@registry.rule("20.6.1-encryption-end", "A client can end the encryption")
+async def _encryption_end(device: Device) -> None:
+    async with _connect_encrypted(device) as client:
+        if client.requires_encryption:
+            raise Skipped("The device requires encryption")
+        await client.end_encryption()
+        await _expect_identity(client)
+        await client.read_status()
+
+
+@registry.rule("20.6.1-encryption-required", "A required encryption can't be left out")
+async def _encryption_required(device: Device) -> None:
+    async with await _connect(device, encrypt_if_required=False) as client:
+        if not client.requires_encryption:
+            raise Skipped("The device does not require encryption")
+        await client.write("*IDN?")
+        error = await client.synchronous.expect(MessageType.FATAL_ERROR)
+        _expect("The code of the error", error.control_code, _SECURITY_ERROR)
+
+
+@registry.rule("20.6.1-login", "The device refuses a wrong login")
+async def _login(device: Device) -> None:
+    async with _connect_encrypted(device) as client:
+        await client.synchronous.send(
+            Message(MessageType.AUTHENTICATION_START, payload=b"NOT-A-MECHANISM")
+        )
+        error = await client.synchronous.expect(MessageType.ERROR)
+        _expect("The error for an unknown mechanism", error.control_code, _SECURITY_ERROR)
+        if "PLAIN" in await client.read_mechanisms():
+            # Nobody has this password, because it is new each time
+            login = f"\0lxi-validator\0{secrets.token_urlsafe()}"
+            if await client.log_in("PLAIN", login.encode()):
+                raise Failed("The device accepts a user that does not exist")
+
+
+@registry.rule("22.13.4", "HiSLIP clients can log in with ANONYMOUS, PLAIN and SCRAM")
+async def _mechanisms(device: Device) -> None:
+    if SECURITY not in (await load_document(device)).functions:
+        raise Skipped(f"The device does not declare {SECURITY}")
+    async with await _connect(device, encrypt_if_required=False) as client:
+        if not client.can_encrypt:
+            raise Failed("The device can't encrypt HiSLIP, and so has no login")
+        await client.encrypt()
+        offered = await client.read_mechanisms()
+    # The names of SCRAM also contain the hash function
+    families = {name.partition("-")[0] for name in offered}
+    if missing := [name for name in ("ANONYMOUS", "PLAIN", "SCRAM") if name not in families]:
+        raise Failed(f"The device offers {', '.join(offered)}, but not {', '.join(missing)}")
+
+
+@asynccontextmanager
+async def _connect_encrypted(device: Device) -> AsyncIterator[Client]:
+    async with await _connect(device, encrypt_if_required=False) as client:
+        if not client.can_encrypt:
+            raise Skipped("The device does not have encryption, which is optional")
+        await client.encrypt()
+        yield client

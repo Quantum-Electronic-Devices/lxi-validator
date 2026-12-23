@@ -116,7 +116,7 @@ class FakeDevice:
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
         self.http = self._start(encrypted=False)
-        self.hislip = FakeHislip()
+        self.hislip = FakeHislip(self.context)
         self.replace("GET /lxi/identification", "HISLIP", str(self.hislip.port))
         self.services = {
             "http": FakeService("_http._tcp", self.http.server_port),
