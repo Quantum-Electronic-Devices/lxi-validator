@@ -1,16 +1,29 @@
 """The device under test, as seen from the network."""
 
+import asyncio
+import socket
 import ssl
 from collections.abc import Collection
 from dataclasses import dataclass
 
 import httpx
 
+from .mdns import Service, browse
+
 HTTP_PORT = 80
 HTTPS_PORT = 443
 
 _MAX_BODY_BYTES = 8 << 20
 _MAX_REDIRECTS = 5
+# The services that the LXI documents define
+_SERVICE_TYPES = (
+    "_http._tcp",
+    "_lxi._tcp",
+    "_hislip._tcp",
+    "_scpi-raw._tcp",
+    "_scpi-telnet._tcp",
+    "_vxi-11._tcp",
+)
 
 
 class NoAnswer(Exception):
@@ -45,6 +58,25 @@ class Device:
         self.http_port = http_port
         self.timeout = timeout
         self._answers: dict[str, Answer | NoAnswer] = {}
+        self._services: list[Service] | None = None
+
+    async def find_address(self) -> str:
+        """Return the IPv4 address of the device."""
+        found = await asyncio.get_running_loop().getaddrinfo(
+            self.host, None, family=socket.AF_INET, type=socket.SOCK_DGRAM
+        )
+        return str(found[0][4][0])
+
+    async def services(self) -> list[Service]:
+        """Return the LXI services that the device announces with mDNS."""
+        if self._services is None:
+            try:
+                address = await self.find_address()
+                self._services = await browse(address, _SERVICE_TYPES)
+            except OSError:
+                # The name of the device is unknown, or its network can't be reached
+                self._services = []
+        return self._services
 
     def url(self, path: str, *, encrypted: bool = True) -> str:
         """Return the address of a path on the device."""

@@ -19,6 +19,7 @@ def test_good_device(fake: FakeDevice) -> None:
     others = {id: result.status for id, result in results.items() if result.status != Status.PASSED}
     assert others == {
         "9.1.3": Status.WARNING,  # The fake device has no HTTP/2
+        "10.4.3.10": Status.SKIPPED,  # It has no raw SCPI port
         "9.1.4": Status.SKIPPED,  # It does not use port 443
         "9.3": Status.BY_HAND,
         "9.9": Status.BY_HAND,
@@ -36,8 +37,9 @@ def test_good_device(fake: FakeDevice) -> None:
         (DOCUMENT, "LXI HiSLIP", "HiSLIP", "10.2.5"),
         (DOCUMENT, 'Version="1.4"', 'Version=""', "10.2.5"),
         (DOCUMENT, "LXI HiSLIP", "LXI API", "23.7"),
-        (DOCUMENT, "::hislip0::INSTR", "::inst0::INSTR", "20.9.1"),
-        (DOCUMENT, "::hislip0::", "::hislip0,4881::", "20.9.2"),
+        (DOCUMENT, "::hislip0,", "::inst0,", "20.9.1"),
+        (DOCUMENT, "<Port>", "<Port>1", "20.9.2"),
+        (DOCUMENT, "::hislip0,", "::hislip0,1", "20.7.6"),
         (SCHEMA, "InstrumentIdentification", "Other", "23.10.6.3"),
         (SCHEMA, "InstrumentIdentification", "Other", "23.10.7.2"),
         (OLD_SCHEMA, "InstrumentIdentification", "Other", "23.10.7-old-path"),
@@ -55,6 +57,8 @@ def test_good_device(fake: FakeDevice) -> None:
         (PAGE, '<img src="logo.png" alt="LXI">', "", "9.9"),
         (PAGE, "</table>", "</table><p>LXI API</p>", "23.6"),
         (PAGE, "::hislip0::", "::inst0::", "20.8.2"),
+        (PAGE, "<td>example.local.</td>", "<td>other.local.</td>", "9.2.3"),
+        (PAGE, "On the left table", "On the right table", "9.2.3.5"),
         (PAGE, "</table>", "</div>", "9.1-html"),
     ],
 )
@@ -99,15 +103,11 @@ def test_wrong_title_is_only_a_warning(fake: FakeDevice) -> None:
 
 
 def test_device_without_hislip(fake: FakeDevice) -> None:
-    fake.replace(DOCUMENT, '<Function FunctionName="LXI HiSLIP" Version="1.4"/>', "")
+    fake.replace(DOCUMENT, "LXI HiSLIP", "LXI IPv6")
+    del fake.services["hislip"]
     results = asyncio.run(fake.check())
-    assert {results[id].status for id in ("20.8.2", "20.9.1", "20.9.2")} == {Status.SKIPPED}
-
-
-def test_hislip_on_another_port(fake: FakeDevice) -> None:
-    fake.replace(DOCUMENT, "::hislip0::", "::hislip0,4881::")
-    fake.replace(DOCUMENT, 'Version="1.4"/>', 'Version="1.4"><Port>4881</Port></Function>')
-    assert asyncio.run(fake.check())["20.9.2"].status is Status.PASSED
+    hislip = {result.status for id, result in results.items() if id.startswith("20.")}
+    assert hislip == {Status.SKIPPED}
 
 
 def test_old_http(fake: FakeDevice) -> None:
