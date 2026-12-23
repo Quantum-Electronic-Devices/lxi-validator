@@ -102,7 +102,8 @@ def _name(*labels: bytes) -> bytes:
 class FakeDevice:
     """A web server on this computer that follows all rules, until a test changes an answer."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, multicast: bool = False) -> None:
+        """With multicast, the device answers mDNS at the official address instead of its own."""
         self.replies = {
             "GET /lxi": Reply(200, "text/html; charset=utf-8", PAGE),
             "GET /lxi/identification": Reply(200, "text/xml", DOCUMENT),
@@ -122,7 +123,7 @@ class FakeDevice:
             "lxi": FakeService("_lxi._tcp", self.http.server_port, *ENTRIES),
             "hislip": FakeService("_hislip._tcp", self.hislip.port, *ENTRIES),
         }
-        self.mdns = self._start_mdns()
+        self.mdns = self._start_mdns(multicast)
 
     def replace(self, request: str, old: str, new: str) -> None:
         """Change a part of the answer to a request."""
@@ -147,7 +148,7 @@ class FakeDevice:
             server.shutdown()
             server.server_close()
 
-    def _start_mdns(self) -> UDPServer:
+    def _start_mdns(self, multicast: bool) -> UDPServer:
         fake = self
 
         class Handler(BaseRequestHandler):
@@ -162,7 +163,14 @@ class FakeDevice:
                         record = struct.pack("!3HIH", 0xC00C, type, 1, 10, len(data)) + data
                         sock.sendto(header + packet[12:] + record, self.client_address)
 
-        server = UDPServer(("127.0.0.1", 0), Handler)
+        class Server(UDPServer):
+            # The computer may have a program for mDNS already
+            allow_reuse_address = allow_reuse_port = multicast
+
+        server = Server(mdns.MDNS_ADDRESS if multicast else ("127.0.0.1", 0), Handler)
+        if multicast:
+            membership = socket.inet_aton(mdns.MDNS_ADDRESS[0]) + socket.inet_aton("127.0.0.1")
+            server.socket.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, membership)
         threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
         return server
 
