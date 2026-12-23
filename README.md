@@ -14,11 +14,11 @@ each fault. It does not replace the official conformance test.
 
 ## Setup
 
-    docker build --tag lxi-validator https://github.com/Quantum-Electronic-Devices/lxi-validator.git
+    docker pull ghcr.io/quantum-electronic-devices/lxi-validator
 
 ## Usage
 
-    docker run --rm --network host lxi-validator 192.168.1.2
+    docker run --rm --network host ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
 The option `--network host` lets the container receive the answers of mDNS. It needs Linux, and the
 device in the same network.

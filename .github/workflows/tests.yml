@@ -122,3 +122,33 @@ jobs:
           echo "::error::Not all required jobs passed, see the results above."
           exit 1
         fi
+
+  # Other repositories use the container in their CI, so it is only published after all tests
+  publish:
+    name: Publish the container
+    needs: ci-passed
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      IMAGE: ghcr.io/quantum-electronic-devices/lxi-validator
+
+    steps:
+    - name: Check out the repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the container
+      run: docker build --tag "${IMAGE}:${GITHUB_SHA}" --tag "${IMAGE}:latest" .
+    - name: Publish it with the commit as its tag, and as the latest one
+      env:
+        TOKEN: ${{ github.token }}
+      run: |
+        docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin <<< "${TOKEN}"
+        docker push --all-tags "${IMAGE}"
+    - name: Show the digest, which other repositories can pin
+      run: docker inspect --format '{{ index .RepoDigests 0 }}' "${IMAGE}:latest" >> "${GITHUB_STEP_SUMMARY}"
