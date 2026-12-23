@@ -10,7 +10,7 @@ each fault. It does not replace the official conformance test.
 - HTTPS server
 - Welcome page
 - Identification document
-- HiSLIP: address, port and announcement, but not yet the protocol itself
+- HiSLIP, without encryption: both modes, status byte, service request, device clear, locking
 
 ## Setup
 

@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discovery, identification, web
+from . import discovery, hislip_checks, identification, web
 from .checks import Status, run
 from .device import HTTP_PORT, HTTPS_PORT, Device
 from .report import format_text, write_junit
@@ -14,6 +14,7 @@ CHECKS = [
     *discovery.registry.checks,
     *identification.registry.checks,
     *web.registry.checks,
+    *hislip_checks.registry.checks,
 ]
 
 

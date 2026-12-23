@@ -116,7 +116,7 @@ class Device:
                     if len(body) > _MAX_BODY_BYTES:
                         raise NoAnswer(f"The answer of {url} is too long")
         except (httpx.HTTPError, httpx.InvalidURL) as error:
-            raise NoAnswer(f"{method} {url}: {error or type(error).__name__}") from error
+            raise NoAnswer(f"{method} {url}: {str(error) or type(error).__name__}") from error
         return Answer(
             url=str(response.url),
             status=response.status_code,
