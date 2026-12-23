@@ -4,8 +4,13 @@ Checks over the network whether a device follows the
 [LXI specifications](https://public.lxistandard.org/specifications.html), and names the rule behind
 each fault. It does not replace the official conformance test.
 
-It is a prototype. So far it checks the discovery with mDNS, the
-web server, the welcome page and the identification document.
+## Features
+
+- Discovery with mDNS and DNS-SD
+- HTTPS server
+- Welcome page
+- Identification document
+- HiSLIP: address, port and announcement, but not yet the protocol itself
 
 ## Setup
 
