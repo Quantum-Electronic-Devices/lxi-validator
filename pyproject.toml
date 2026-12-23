@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lxi-validator"
+version = "0.1.0"
+description = "Checks over the network whether a device follows the LXI specifications"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+dependencies = ["html5lib~=1.1", "httpx[http2]~=0.28", "lxml>=6"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Programming Language :: Python :: 3",
+]
+
+[project.scripts]
+lxi-validator = "lxi_validator.__main__:main"
+
+[project.urls]
+Repository = "https://github.com/Quantum-Electronic-Devices/lxi-validator"
+
+[dependency-groups]
+# After a change here or in dependencies, update the requirements files (see README.md)
+build = ["setuptools>=77"]
+lint = ["lxml-stubs", "mypy~=2.4", "ruff~=0.14", "types-html5lib"]
+test = ["pytest~=9.0", "trustme~=1.2"]
+
+[tool.setuptools.package-data]
+lxi_validator = ["schemas/*.xsd"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src"]
+python_version = "3.12"
+strict = true
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "ASYNC"]
