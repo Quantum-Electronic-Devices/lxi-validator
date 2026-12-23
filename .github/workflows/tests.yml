@@ -1,0 +1,124 @@
+name: Tests
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+
+# The jobs ask for the permissions they need
+permissions: {}
+
+# A new push to a pull request makes the running tests obsolete
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    name: Run tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    strategy:
+      # Do not abort the other versions if one fails, so that all failures are visible at once
+      fail-fast: false
+      matrix:
+        # The supported versions (see pyproject.toml)
+        python-version: [ "3.12", "3.13", "3.14", "3.15" ]
+
+    steps:
+    - name: Check out the repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ matrix.python-version }}
+        cache: pip
+        cache-dependency-path: requirements-dev.txt
+    - name: Install dependencies
+      run: |
+        python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
+        python -m pip install --no-deps --no-build-isolation -e .
+        python -m pip check
+    - name: Run the tests
+      run: python -m pytest --verbose
+
+  style:
+    name: Check the style and the types
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+    - name: Check out the repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.15"
+        cache: pip
+        cache-dependency-path: requirements-dev.txt
+    - name: Install dependencies
+      run: |
+        python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
+    - name: Check the style
+      run: |
+        ruff check
+        ruff format --check
+    - name: Check the types
+      run: mypy
+
+  container:
+    name: Build and run the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+    - name: Check out the repository
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+    - name: Build the container
+      run: docker build --tag lxi-validator .
+    - name: Run it without a device, which must fail with the exit code 1
+      run: |
+        status=0
+        docker run --rm lxi-validator --timeout 2 127.0.0.1 || status=$?
+        test "${status}" -eq 1
+
+  # The one status check to require before a merge. It sums up the jobs in `needs`, so the rules of the repository
+  # don't change with the Python versions. A new job that must pass only has to be added there.
+  ci-passed:
+    name: CI passed
+    needs:
+    - tests
+    - style
+    - container
+    # Always run: a skipped job counts as passed, so a failed job above must not skip this one
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+
+    steps:
+    - name: Check the results of the required jobs
+      env:
+        NEEDS: ${{ toJSON(needs) }}
+      run: |
+        jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "${NEEDS}"
+        # A job that was cancelled or skipped did not pass either
+        if jq -e 'all(.[]; .result == "success")' <<< "${NEEDS}" > /dev/null; then
+          echo "All required jobs passed."
+        else
+          echo "::error::Not all required jobs passed, see the results above."
+          exit 1
+        fi

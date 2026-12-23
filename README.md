@@ -1,8 +1,46 @@
 # lxi-validator
 
 Checks over the network whether a device follows the
-[LXI specifications](https://public.lxistandard.org/specifications.html).
+[LXI specifications](https://public.lxistandard.org/specifications.html), and names the rule behind
+each fault. It does not replace the official conformance test.
+
+It is a prototype. So far it checks the web server, the welcome page and the identification document.
+
+## Setup
+
+    docker build --tag lxi-validator https://github.com/Quantum-Electronic-Devices/lxi-validator.git
+
+## Usage
+
+    docker run --rm lxi-validator 192.168.1.2
+
+The numbers in the report are those of the rules in the LXI documents. The exit code is 1 if the
+device breaks a rule. A recommendation that it does not follow is only a warning.
+
+For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
+file with the checks that the device does not pass yet, one number per line, with comments after `#`.
+They don't count as failed until the device passes them. Then the line has to be removed.
+
+`--help` shows all options.
+
+## Development
+
+Python 3.12 or newer.
+
+    python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
+    python -m pip install --no-deps --no-build-isolation -e .
+    ruff check
+    ruff format --check
+    mypy
+    pytest
+
+After a change of the dependencies in `pyproject.toml`, write the files with the pinned versions again
+with [uv](https://docs.astral.sh/uv/):
+
+    uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes --upgrade -o requirements.txt
+    uv pip compile pyproject.toml --group build --group lint --group test --universal --python-version 3.12 --generate-hashes --upgrade -o requirements-dev.txt
 
 ## Licence
 
-GPL-3.0-or-later, see [LICENSE](LICENSE).
+GPL-3.0-or-later, see [LICENSE](LICENSE). The LXI Consortium publishes the schemas in
+`src/lxi_validator/schemas`.
