@@ -12,7 +12,7 @@ from lxml import etree
 
 from .api import get_with_login, load_common, parse_document, send, step
 from .checks import ByHand, Failed, Feature, Outcome, Registry, Skipped
-from .device import Device, cipher_context
+from .device import Device, cipher_context, is_for_tls_1_3
 from .features import require_function
 from .hislip_checks import connect_encrypted
 from .identification import NAMESPACE, SECURITY, load_document
@@ -91,7 +91,7 @@ async def _required_ciphers(device: Device) -> None:
     refused = [
         name
         for name in device.required_ciphers.split(":")
-        if await find_accepted_tls(device, cipher_context(name)) is None
+        if await find_accepted_tls(device, cipher_context([name])) is None
     ]
     if refused:
         raise Failed(f"The web server refuses {', '.join(refused)}")
@@ -160,18 +160,28 @@ async def _enabled(device: Device) -> None:
 
 async def _find_accepted_ciphers(device: Device) -> list[str]:
     """Return the names of all tested ciphers that the web server accepts."""
+    names = device.ciphers.split(":")
+    old = [name for name in names if not is_for_tls_1_3(name)]
+    new = [name for name in names if is_for_tls_1_3(name)]
     accepted: list[str] = []
-    while True:
-        try:
-            context = cipher_context(":!".join([device.ciphers, *accepted]))
-        except ssl.SSLError:
-            # The web server accepts all of them
-            return accepted
-        tls = await find_accepted_tls(device, context)
-        cipher = tls and tls.cipher()
-        if not cipher:
-            return accepted
-        accepted.append(cipher[0])
+    while old and (name := await _find_accepted_cipher(device, old)):
+        accepted.append(name)
+        old.append(f"!{name}")
+    while new and (name := await _find_accepted_cipher(device, new)):
+        accepted.append(name)
+        new.remove(name)
+    return accepted
+
+
+async def _find_accepted_cipher(device: Device, ciphers: list[str]) -> str | None:
+    try:
+        context = cipher_context(ciphers)
+    except ssl.SSLError:
+        # None is left that this computer can use
+        return None
+    tls = await find_accepted_tls(device, context)
+    cipher = tls and tls.cipher()
+    return cipher[0] if cipher else None
 
 
 async def _load_certificates(device: Device) -> list[etree._Element]:

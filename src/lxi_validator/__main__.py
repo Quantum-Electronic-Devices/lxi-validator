@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import os
 import ssl
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,7 +22,15 @@ from . import (
     web,
 )
 from .checks import Feature, Status, run
-from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, WEAK_CIPHERS, Device, cipher_context
+from .device import (
+    DEFAULT_USER,
+    HTTP_PORT,
+    HTTPS_PORT,
+    WEAK_CIPHERS,
+    Device,
+    cipher_context,
+    is_for_tls_1_3,
+)
 from .report import format_text, write_junit
 
 _REQUIRE_VARIABLE = "LXI_VALIDATOR_REQUIRE"
@@ -78,7 +87,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         "--ciphers",
         type=_parse_ciphers,
         metavar="LIST",
-        help="the ciphers of TLS 1.2 that the web server should refuse, with the names of OpenSSL "
+        help="the ciphers that the web server should refuse, with the names of OpenSSL "
         f"and separated by colons (default: {WEAK_CIPHERS})",
     )
     parser.add_argument(
@@ -86,7 +95,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         type=_parse_required_ciphers,
         default="",
         metavar="LIST",
-        help="the ciphers of TLS 1.2 that the web server has to accept, in the same format",
+        help="the ciphers that the web server has to accept, in the same format",
     )
     parser.add_argument(
         "--known-faults",
@@ -154,8 +163,12 @@ def _parse_required_ciphers(text: str) -> str:
 
 def _check_cipher(name: str) -> None:
     try:
-        cipher_context(name)
+        cipher_context([name])
     except ssl.SSLError as error:
+        if is_for_tls_1_3(name) and sys.version_info < (3, 15):
+            raise argparse.ArgumentTypeError(
+                f"{name} is for TLS 1.3, which needs Python 3.15"
+            ) from error
         raise argparse.ArgumentTypeError(f"this computer has no cipher {name!r}") from error
 
 

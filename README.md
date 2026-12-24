@@ -47,8 +47,9 @@ skipped. They only read the settings:
 
     docker run --rm --network host --env LXI_VALIDATOR_PASSWORD ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
-`--ciphers LIST` sets which ciphers of TLS 1.2 the web server should refuse, instead of those that NIST
-does not allow. It takes the names of OpenSSL, such as `ECDHE-RSA-CHACHA20-POLY1305:AES128-SHA`.
+`--ciphers LIST` sets which ciphers the web server should refuse, instead of those that NIST does not allow.
+It takes the names of OpenSSL, such as `ECDHE-RSA-CHACHA20-POLY1305:TLS_CHACHA20_POLY1305_SHA256`. Those
+with `TLS_` are for TLS 1.3, and need Python 3.15, which the container has.
 `--required-ciphers LIST` sets which ones it has to accept. The type of the certificate matters:
 `ECDHE-RSA-...` needs an RSA key, and `ECDHE-ECDSA-...` one with an elliptic curve.
 

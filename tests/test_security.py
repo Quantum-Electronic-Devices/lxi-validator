@@ -1,4 +1,5 @@
 import asyncio
+import sys
 
 import pytest
 from conftest import FakeDevice, Reply
@@ -33,6 +34,8 @@ def secure(fake: FakeDevice) -> FakeDevice:
         'LXIConformant="1.6" unsecureMode="false" otherUnsecureProtocolsEnabled="false"',
     )
     fake.context.set_ciphers("ECDHE+AESGCM")
+    if sys.version_info >= (3, 15):
+        fake.context.set_ciphersuites("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384")
     fake.replies |= {
         LIST: Reply(
             200,
@@ -158,6 +161,20 @@ def test_required_ciphers(fake: FakeDevice) -> None:
     result = _check(fake, required=f"{good}:{bad}")["22.11.6-required"]
     assert result.status is Status.FAILED
     assert bad in result.message and good not in result.message
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="Python can't choose these ciphers")
+def test_ciphers_of_tls_1_3(secure: FakeDevice) -> None:
+    good, weak = "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256"
+    assert _check(secure, required=good)["22.11.6-required"].status is Status.PASSED
+    assert _check(secure, required=weak)["22.11.6-required"].status is Status.FAILED
+    # Both versions of TLS are tested
+    result = _check(secure, ciphers=f"{good}:ECDHE+AESGCM:TLS_AES_256_GCM_SHA384")["22.11.6"]
+    names = [good, "TLS_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES128-GCM-SHA256"]
+    assert all(name in result.message for name in names)
+    if sys.version_info >= (3, 15):
+        secure.context.set_ciphersuites(f"{good}:{weak}")
+    assert _others(secure) == {"22.11.6": Status.BY_HAND}
 
 
 def test_control_without_encryption(secure: FakeDevice) -> None:
