@@ -2,6 +2,7 @@ import socket
 import ssl
 import struct
 import threading
+from base64 import b64encode
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import BaseRequestHandler, UDPServer
@@ -63,6 +64,17 @@ PAGE = """<!DOCTYPE html>
 <a href="/settings">LAN Configuration</a>
 </body></html>"""
 
+SETTINGS = """<!DOCTYPE html>
+<html lang="en"><head><title>LAN Configuration</title></head><body><form method="post">
+<label>Hostname <input name="hostname"></label>
+<label>Description <input name="description"></label>
+<label>DHCP <input type="checkbox" name="dhcp"></label>
+<label>IP Address <input name="address"></label>
+<label>Subnet Mask <input name="mask"></label>
+<label>Default Gateway <input name="gateway"></label>
+<label>DNS Servers <input name="dns"></label>
+</form></body></html>"""
+
 
 class Reply(NamedTuple):
     status: int
@@ -106,6 +118,7 @@ class FakeDevice:
         """With multicast, the device answers mDNS at the official address instead of its own."""
         self.replies = {
             "GET /lxi": Reply(200, "text/html; charset=utf-8", PAGE),
+            "GET /settings": Reply(200, "text/html; charset=utf-8", SETTINGS),
             "GET /lxi/identification": Reply(200, "text/xml", DOCUMENT),
             "GET /lxi/schemas/InstrumentIdentification/2.0": Reply(200, "text/xml", SCHEMA),
             "GET /InstrumentIdentification/2.0": Reply(200, "text/xml", SCHEMA),
@@ -114,6 +127,8 @@ class FakeDevice:
         self.protocol = "HTTP/1.1"
         self.new_names: tuple[bytes, bytes] | None = None
         """The service name and the hostname to use after another device has taken the old ones."""
+        self.logins = {("admin", "secret")}
+        """The users and passwords for the settings. Everyone can see them if this is empty."""
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
@@ -196,6 +211,12 @@ class FakeDevice:
                 super().handle()
 
             def _reply(self) -> None:
+                if self.path == "/settings" and fake.logins and not self._is_logged_in():
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="Settings"')
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 missing = Reply(404, "text/plain", "Not found")
                 reply = fake.replies.get(f"{self.command} {self.path}", missing)
                 body = reply.body.encode() if isinstance(reply.body, str) else reply.body
@@ -205,6 +226,12 @@ class FakeDevice:
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
+
+            def _is_logged_in(self) -> bool:
+                sent = self.headers.get("Authorization", "").removeprefix("Basic ")
+                return sent in {
+                    b64encode(":".join(login).encode()).decode() for login in fake.logins
+                }
 
             do_GET = do_POST = _reply
 

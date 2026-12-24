@@ -1,6 +1,7 @@
 """The device under test, as seen from the network."""
 
 import asyncio
+import re
 import socket
 import ssl
 from collections.abc import Collection
@@ -12,6 +13,7 @@ from .mdns import Service, browse
 
 HTTP_PORT = 80
 HTTPS_PORT = 443
+DEFAULT_USER = "admin"
 
 _MAX_BODY_BYTES = 8 << 20
 _MAX_REDIRECTS = 5
@@ -40,6 +42,8 @@ class Answer:
     """Without parameters such as charset."""
     charset: str | None
     body: bytes
+    has_basic_login: bool = False
+    """Whether the browser should ask for a user and a password (RFC 7617)."""
 
 
 class Device:
@@ -53,6 +57,8 @@ class Device:
         http_port: int = HTTP_PORT,
         timeout: float = 10,
         conflict_seconds: float | None = None,
+        user: str = DEFAULT_USER,
+        password: str = "",
     ) -> None:
         self.host = host
         self.https_port = https_port
@@ -62,6 +68,9 @@ class Device:
         """How long to take the names of the device, or None to leave them alone."""
         self.names_after_conflict: tuple[Service, Service] | None = None
         """A service before and after the names were taken."""
+        self.user = user
+        self.password = password
+        """Empty if it is unknown."""
         self._answers: dict[str, Answer | NoAnswer] = {}
         self._services: list[Service] | None = None
 
@@ -103,8 +112,10 @@ class Device:
             raise NoAnswer(str(answer))
         return answer
 
-    async def request(self, method: str, url: str, *, http2: bool = False) -> Answer:
-        """Send a request without a login. Raises NoAnswer."""
+    async def request(
+        self, method: str, url: str, *, http2: bool = False, login: tuple[str, str] | None = None
+    ) -> Answer:
+        """Send a request, with a user and a password if they are given. Raises NoAnswer."""
         try:
             async with (
                 httpx.AsyncClient(
@@ -115,6 +126,7 @@ class Device:
                     max_redirects=_MAX_REDIRECTS,
                     # The device is on the local network, so a proxy would not find it
                     trust_env=False,
+                    auth=login,
                 ) as client,
                 client.stream(method, url) as response,
             ):
@@ -132,6 +144,9 @@ class Device:
             content_type=response.headers.get("content-type", "").partition(";")[0].strip().lower(),
             charset=response.charset_encoding,
             body=body,
+            has_basic_login=response.status_code == 401
+            and re.search(r"\bbasic\b", response.headers.get("www-authenticate", ""), re.IGNORECASE)
+            is not None,
         )
 
     def localize(self, url: str, own_names: Collection[str]) -> str | None:
