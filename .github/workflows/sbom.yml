@@ -1,0 +1,37 @@
+# Lists what the published container consists of (software bill of materials)
+name: SBOM
+
+on:
+  # The workflow "Tests" starts it after it has published a new container
+  workflow_dispatch:
+
+permissions: {}
+
+# Only the list of the newest container matters
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: true
+
+jobs:
+  sbom:
+    name: Create the SBOM
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Submits the list to the dependency graph of the repository
+      contents: write
+
+    steps:
+    - name: Create the SBOM and submit it
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ghcr.io/quantum-electronic-devices/lxi-validator:latest
+        format: github
+        output: sbom.json
+        github-pat: ${{ github.token }}
+    - name: Keep it as an artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: sbom
+        path: sbom.json
+        retention-days: 20

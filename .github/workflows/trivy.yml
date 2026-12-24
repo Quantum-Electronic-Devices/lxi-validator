@@ -1,0 +1,70 @@
+# Looks for known vulnerabilities in the published container
+name: Trivy
+
+on:
+  # The workflow "Tests" starts it after it has published a new container
+  workflow_dispatch:
+  schedule:
+  # Vulnerabilities are also found in a container that has not changed
+  - cron: "0 0 * * 1"
+
+permissions: {}
+
+concurrency:
+  # Without the event, a new container would cancel the weekly run
+  group: ${{ github.workflow }}-${{ github.event_name }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/quantum-electronic-devices/lxi-validator:latest
+
+jobs:
+  trivy:
+    name: Scan the container
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Uploads the results to the tab "Security"
+      security-events: write
+
+    steps:
+    - name: Scan the container
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ env.IMAGE }}
+        format: table
+        output: trivy.txt
+        hide-progress: true
+        severity: HIGH,CRITICAL
+        # Fail only for what an update can solve. The report below has the others too.
+        ignore-unfixed: true
+        exit-code: "1"
+    - name: Show the results in the summary
+      if: ${{ !cancelled() }}
+      run: |
+        {
+          echo '```text'
+          cat trivy.txt
+          echo '```'
+        } | tee -a "${GITHUB_STEP_SUMMARY}"
+    # The scan above fails if it finds something, and then the report is needed most
+    - name: Write the report for GitHub
+      if: ${{ !cancelled() }}
+      uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+      with:
+        image-ref: ${{ env.IMAGE }}
+        format: sarif
+        output: trivy.sarif
+        hide-progress: true
+        severity: HIGH,CRITICAL
+        # Without it, the report has all severities
+        limit-severities-for-sarif: true
+        exit-code: "0"
+        skip-setup-trivy: true
+    - name: Upload the report
+      if: ${{ !cancelled() && hashFiles('trivy.sarif') != '' }}
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: trivy.sarif
+        category: trivy

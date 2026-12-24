@@ -151,6 +151,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # Starts the workflows for the new container
+      actions: write
 
     env:
       IMAGE: ghcr.io/quantum-electronic-devices/lxi-validator
@@ -170,3 +172,9 @@ jobs:
         docker push --all-tags "${IMAGE}"
     - name: Show the digest, which other repositories can pin
       run: docker inspect --format '{{ index .RepoDigests 0 }}' "${IMAGE}:latest" >> "${GITHUB_STEP_SUMMARY}"
+    - name: Start the scan and the SBOM of the new container
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh workflow run trivy.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
+        gh workflow run sbom.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"

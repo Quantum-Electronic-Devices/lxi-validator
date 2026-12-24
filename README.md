@@ -100,6 +100,9 @@ with [uv](https://docs.astral.sh/uv/):
     uv pip compile pyproject.toml --universal --python-version 3.12 --generate-hashes --upgrade -o requirements.txt
     uv pip compile pyproject.toml --group build --group lint --group test --universal --python-version 3.12 --generate-hashes --upgrade -o requirements-dev.txt
 
+Trivy looks for known vulnerabilities in the published container, after each change and every Monday. The
+workflow "SBOM" lists what the container consists of.
+
 ## Licence
 
 GPL-3.0-or-later, see [LICENSE](LICENSE). The LXI Consortium publishes the schemas in
