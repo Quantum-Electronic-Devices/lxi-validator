@@ -51,6 +51,12 @@ skipped. They only read the settings, unless you use `--allow-changes`:
 
     docker run --rm --network host --env LXI_VALIDATOR_PASSWORD ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
+`--ciphers LIST` sets which ciphers the web server should refuse, instead of those that NIST does not allow.
+It takes the names of OpenSSL, such as `ECDHE-RSA-CHACHA20-POLY1305:TLS_CHACHA20_POLY1305_SHA256`. Those
+with `TLS_` are for TLS 1.3, and need Python 3.15, which the container has.
+`--required-ciphers LIST` sets which ones it has to accept. The type of the certificate matters:
+`ECDHE-RSA-...` needs an RSA key, and `ECDHE-ECDSA-...` one with an elliptic curve.
+
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.
 They don't count as failed until the device passes them. Then the line has to be removed.

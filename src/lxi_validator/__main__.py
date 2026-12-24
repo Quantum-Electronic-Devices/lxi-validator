@@ -3,6 +3,8 @@
 import argparse
 import asyncio
 import os
+import ssl
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -21,7 +23,15 @@ from . import (
     web,
 )
 from .checks import Feature, Status, run
-from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, Device
+from .device import (
+    DEFAULT_USER,
+    HTTP_PORT,
+    HTTPS_PORT,
+    WEAK_CIPHERS,
+    Device,
+    cipher_context,
+    is_for_tls_1_3,
+)
 from .report import format_text, write_junit
 
 _REQUIRE_VARIABLE = "LXI_VALIDATOR_REQUIRE"
@@ -84,6 +94,20 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="who logs in to the device (default: %(default)s)",
     )
     parser.add_argument(
+        "--ciphers",
+        type=_parse_ciphers,
+        metavar="LIST",
+        help="the ciphers that the web server should refuse, with the names of OpenSSL "
+        f"and separated by colons (default: {WEAK_CIPHERS})",
+    )
+    parser.add_argument(
+        "--required-ciphers",
+        type=_parse_required_ciphers,
+        default="",
+        metavar="LIST",
+        help="the ciphers that the web server has to accept, in the same format",
+    )
+    parser.add_argument(
         "--known-faults",
         type=Path,
         metavar="FILE",
@@ -121,12 +145,42 @@ def main(arguments: Sequence[str] | None = None) -> int:
         allow_changes=options.allow_changes,
         user=options.user,
         password=os.environ.get(_PASSWORD_VARIABLE, ""),
+        ciphers=options.ciphers or WEAK_CIPHERS,
+        required_ciphers=options.required_ciphers,
     )
     results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
     print(format_text(results))
     if options.junit is not None:
         write_junit(results, options.junit)
     return int(any(result.status is Status.FAILED for result in results))
+
+
+def _parse_ciphers(text: str) -> str:
+    """Refuse names that OpenSSL would ignore, because then nothing would test them."""
+    for name in text.split(":"):
+        if name.startswith(("!", "-", "+", "@")):
+            # This changes the list instead of adding to it
+            continue
+        _check_cipher(name)
+    return text
+
+
+def _parse_required_ciphers(text: str) -> str:
+    # The server has to accept each one, so there is nothing to remove from the list
+    for name in text.split(":") if text else ():
+        _check_cipher(name)
+    return text
+
+
+def _check_cipher(name: str) -> None:
+    try:
+        cipher_context([name])
+    except ssl.SSLError as error:
+        if is_for_tls_1_3(name) and sys.version_info < (3, 15):
+            raise argparse.ArgumentTypeError(
+                f"{name} is for TLS 1.3, which needs Python 3.15"
+            ) from error
+        raise argparse.ArgumentTypeError(f"this computer has no cipher {name!r}") from error
 
 
 def _read_known_faults(path: Path) -> set[str]:

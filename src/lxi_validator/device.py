@@ -4,7 +4,8 @@ import asyncio
 import re
 import socket
 import ssl
-from collections.abc import Collection, Mapping
+import sys
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 
 import httpx
@@ -14,6 +15,10 @@ from .mdns import Service, browse
 HTTP_PORT = 80
 HTTPS_PORT = 443
 DEFAULT_USER = "admin"
+# NIST SP 800-52 allows none of these. OpenSSL ignores those that it does not have.
+WEAK_CIPHERS = (
+    "aNULL:eNULL:RC4:3DES:DES:MD5:SEED:IDEA:CAMELLIA:ARIA:CHACHA20:TLS_CHACHA20_POLY1305_SHA256"
+)
 
 _MAX_BODY_BYTES = 8 << 20
 _MAX_REDIRECTS = 5
@@ -62,6 +67,8 @@ class Device:
         allow_changes: bool = False,
         user: str = DEFAULT_USER,
         password: str = "",
+        ciphers: str = WEAK_CIPHERS,
+        required_ciphers: str = "",
     ) -> None:
         self.host = host
         self.https_port = https_port
@@ -76,6 +83,10 @@ class Device:
         self.user = user
         self.password = password
         """Empty if it is unknown."""
+        self.ciphers = ciphers
+        """What the web server should be able to refuse, in the format of OpenSSL."""
+        self.required_ciphers = required_ciphers
+        """What the web server has to accept, each one alone. Empty to leave this out."""
         self._answers: dict[str, Answer | NoAnswer] = {}
         self._services: list[Service] | None = None
 
@@ -188,4 +199,27 @@ def insecure_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def is_for_tls_1_3(cipher: str) -> bool:
+    """OpenSSL gives only the ciphers of TLS 1.3 the names of the standard."""
+    return cipher.startswith("TLS_")
+
+
+def cipher_context(ciphers: Sequence[str]) -> ssl.SSLContext:
+    """Offer only these ciphers, which must all be for TLS 1.3, or all for older versions.
+
+    Raises an SSLError if this computer has none of them.
+    """
+    context = insecure_context()
+    if not is_for_tls_1_3(ciphers[0]):
+        context.maximum_version = ssl.TLSVersion.TLSv1_2
+        # Without this level, OpenSSL leaves out the weak ones
+        context.set_ciphers(":".join([*ciphers, "@SECLEVEL=0"]))
+    elif sys.version_info >= (3, 15):
+        context.minimum_version = ssl.TLSVersion.TLSv1_3
+        context.set_ciphersuites(":".join(ciphers))
+    else:
+        raise ssl.SSLError("Choosing a cipher of TLS 1.3 needs Python 3.15")
     return context

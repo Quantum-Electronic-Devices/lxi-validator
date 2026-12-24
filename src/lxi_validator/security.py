@@ -11,8 +11,8 @@ from urllib.parse import quote
 from lxml import etree
 
 from .api import get_with_login, load_common, parse_document, send, step
-from .checks import ByHand, Failed, Feature, Outcome, Registry
-from .device import Device, insecure_context
+from .checks import ByHand, Failed, Feature, Outcome, Registry, Skipped
+from .device import Device, cipher_context, is_for_tls_1_3
 from .features import require_function
 from .hislip_checks import connect_encrypted
 from .identification import NAMESPACE, SECURITY, load_document
@@ -23,8 +23,6 @@ _LIST = "LXICertificateList"
 _LITERALS = "LXILiterals"
 _UNSECURE = re.compile(r"\b(unsecured?|insecure|not\s+secure)\b", re.IGNORECASE)
 _GUID = re.compile(r"[A-Za-z0-9-]+")
-# NIST SP 800-52 allows none of these. OpenSSL ignores those that it does not have.
-_WEAK_CIPHERS = "aNULL:eNULL:RC4:3DES:DES:MD5:SEED:IDEA:CAMELLIA:ARIA:CHACHA20:@SECLEVEL=0"
 
 registry = Registry()
 
@@ -78,12 +76,25 @@ async def _unsecure_mode_on_page(device: Device) -> None:
 async def _weak_ciphers(device: Device) -> None:
     await _require_security(device)
     await load_page(device)
-    context = insecure_context()
-    context.maximum_version = ssl.TLSVersion.TLSv1_2
-    context.set_ciphers(_WEAK_CIPHERS)
-    tls = await find_accepted_tls(device, context)
-    if tls is not None and (cipher := tls.cipher()):
-        raise ByHand(f"The web server accepts {cipher[0]}. Check that this can be turned off.")
+    if accepted := await _find_accepted_ciphers(device):
+        raise ByHand(
+            f"The web server accepts {', '.join(accepted)}. Check that this can be turned off."
+        )
+
+
+@registry.rule("22.11.6-required", "The web server accepts the ciphers that the user requires")
+async def _required_ciphers(device: Device) -> None:
+    # The user asks for this, so it does not matter whether the device declares LXI Security
+    if not device.required_ciphers:
+        raise Skipped("This needs --required-ciphers")
+    await load_page(device)
+    refused = [
+        name
+        for name in device.required_ciphers.split(":")
+        if await find_accepted_tls(device, cipher_context([name])) is None
+    ]
+    if refused:
+        raise Failed(f"The web server refuses {', '.join(refused)}")
 
 
 @registry.rule("22.13.1", "The device can be controlled with encryption")
@@ -145,6 +156,32 @@ async def _enabled(device: Device) -> None:
             raise Failed(f"{url} has the value {value!r}")
         if _get_boolean(entry, "Enabled", default=False) != (value.strip() in ("true", "1")):
             raise Failed(f"{url} says {value}, but the list of certificates does not")
+
+
+async def _find_accepted_ciphers(device: Device) -> list[str]:
+    """Return the names of all tested ciphers that the web server accepts."""
+    names = device.ciphers.split(":")
+    old = [name for name in names if not is_for_tls_1_3(name)]
+    new = [name for name in names if is_for_tls_1_3(name)]
+    accepted: list[str] = []
+    while old and (name := await _find_accepted_cipher(device, old)):
+        accepted.append(name)
+        old.append(f"!{name}")
+    while new and (name := await _find_accepted_cipher(device, new)):
+        accepted.append(name)
+        new.remove(name)
+    return accepted
+
+
+async def _find_accepted_cipher(device: Device, ciphers: list[str]) -> str | None:
+    try:
+        context = cipher_context(ciphers)
+    except ssl.SSLError:
+        # None is left that this computer can use
+        return None
+    tls = await find_accepted_tls(device, context)
+    cipher = tls and tls.cipher()
+    return cipher[0] if cipher else None
 
 
 async def _load_certificates(device: Device) -> list[etree._Element]:

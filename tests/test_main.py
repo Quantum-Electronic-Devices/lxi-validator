@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -47,3 +48,18 @@ def test_junit(fake: FakeDevice, tmp_path: Path) -> None:
     failures = [case.get("name", "") for case in suite.iter("testcase") if len(case)]
     assert suite.get("tests") == str(len(CHECKS)) == str(len(suite))
     assert any(name.startswith("10.2.5 ") for name in failures)
+
+
+@pytest.mark.parametrize("option", ["--ciphers", "--required-ciphers"])
+def test_unknown_cipher(option: str, capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as info:
+        main(["127.0.0.1", option, "AES128-SHA:AES128-SAH"])
+    assert info.value.code == 2
+    assert "'AES128-SAH'" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="Python can choose this cipher")
+def test_cipher_of_tls_1_3_in_an_old_python(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        main(["127.0.0.1", "--required-ciphers", "TLS_AES_128_GCM_SHA256"])
+    assert "needs Python 3.15" in capsys.readouterr().err

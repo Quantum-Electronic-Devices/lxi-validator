@@ -1,11 +1,12 @@
 import asyncio
+import sys
 
 import pytest
 from conftest import FakeDevice, Reply
 
 from lxi_validator import security
 from lxi_validator.checks import Result, Status, run
-from lxi_validator.device import Device
+from lxi_validator.device import WEAK_CIPHERS, Device
 
 DOCUMENT = "GET /lxi/identification"
 PAGE = "GET /lxi"
@@ -33,6 +34,8 @@ def secure(fake: FakeDevice) -> FakeDevice:
         'LXIConformant="1.6" unsecureMode="false" otherUnsecureProtocolsEnabled="false"',
     )
     fake.context.set_ciphers("ECDHE+AESGCM")
+    if sys.version_info >= (3, 15):
+        fake.context.set_ciphersuites("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384")
     fake.replies |= {
         LIST: Reply(
             200,
@@ -48,13 +51,17 @@ def secure(fake: FakeDevice) -> FakeDevice:
     return fake
 
 
-def _check(fake: FakeDevice, password: str = "secret") -> dict[str, Result]:
+def _check(
+    fake: FakeDevice, password: str = "secret", ciphers: str = WEAK_CIPHERS, required: str = ""
+) -> dict[str, Result]:
     device = Device(
         "127.0.0.1",
         https_port=fake.https.server_port,
         http_port=fake.http.server_port,
         timeout=5,
         password=password,
+        ciphers=ciphers,
+        required_ciphers=required,
     )
     results = asyncio.run(run(security.registry.checks, device))
     return {result.check.id: result for result in results}
@@ -63,6 +70,8 @@ def _check(fake: FakeDevice, password: str = "secret") -> dict[str, Result]:
 def _others(fake: FakeDevice) -> dict[str, Status]:
     """Return the checks that did not pass."""
     results = _check(fake)
+    # The other checks do not depend on the options of this one
+    del results["22.11.6-required"]
     return {id: result.status for id, result in results.items() if result.status != Status.PASSED}
 
 
@@ -81,7 +90,7 @@ def test_device_without_security(fake: FakeDevice) -> None:
 def test_without_a_password(secure: FakeDevice) -> None:
     results = _check(secure, "")
     skipped = {id for id, result in results.items() if result.status is Status.SKIPPED}
-    assert skipped == {"23.10.12", "23.10.3", "23.10.14", "23.10.18.2"}
+    assert skipped == {"22.11.6-required", "23.10.12", "23.10.3", "23.10.14", "23.10.18.2"}
 
 
 @pytest.mark.parametrize(
@@ -131,6 +140,40 @@ def test_unsecure_mode_on_the_page(secure: FakeDevice) -> None:
 
 def test_weak_cipher(secure: FakeDevice) -> None:
     secure.context.set_ciphers("ECDHE+CHACHA20")
+    assert _others(secure) == {"22.11.6": Status.BY_HAND}
+
+
+def test_chosen_ciphers(secure: FakeDevice) -> None:
+    secure.context.set_ciphers("ECDHE+AESGCM")
+    names = [f"ECDHE-ECDSA-AES{bits}-GCM-SHA{hash}" for bits, hash in ((128, 256), (256, 384))]
+    # All of them are named, not only the first one
+    result = _check(secure, ciphers=":".join(names))["22.11.6"]
+    assert result.status is Status.BY_HAND
+    assert all(name in result.message for name in names)
+    assert _check(secure, ciphers="AES128-SHA")["22.11.6"].status is Status.PASSED
+
+
+def test_required_ciphers(fake: FakeDevice) -> None:
+    # The device does not declare LXI Security
+    fake.context.set_ciphers("ECDHE+AESGCM")
+    good, bad = "ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES128-SHA"
+    assert _check(fake, required=good)["22.11.6-required"].status is Status.PASSED
+    result = _check(fake, required=f"{good}:{bad}")["22.11.6-required"]
+    assert result.status is Status.FAILED
+    assert bad in result.message and good not in result.message
+
+
+@pytest.mark.skipif(sys.version_info < (3, 15), reason="Python can't choose these ciphers")
+def test_ciphers_of_tls_1_3(secure: FakeDevice) -> None:
+    good, weak = "TLS_AES_128_GCM_SHA256", "TLS_CHACHA20_POLY1305_SHA256"
+    assert _check(secure, required=good)["22.11.6-required"].status is Status.PASSED
+    assert _check(secure, required=weak)["22.11.6-required"].status is Status.FAILED
+    # Both versions of TLS are tested
+    result = _check(secure, ciphers=f"{good}:ECDHE+AESGCM:TLS_AES_256_GCM_SHA384")["22.11.6"]
+    names = [good, "TLS_AES_256_GCM_SHA384", "ECDHE-ECDSA-AES128-GCM-SHA256"]
+    assert all(name in result.message for name in names)
+    if sys.version_info >= (3, 15):
+        secure.context.set_ciphersuites(f"{good}:{weak}")
     assert _others(secure) == {"22.11.6": Status.BY_HAND}
 
 
