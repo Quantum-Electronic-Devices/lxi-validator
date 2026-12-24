@@ -30,12 +30,13 @@ _LAN = re.compile(r"\b(lan|network|ip)\b", re.IGNORECASE)
 registry = Registry()
 
 
-async def _find_page(device: Device) -> str:
+async def _find_page(device: Device, preferred_link: re.Pattern[str] = _LAN) -> str:
     """Return the address of the page that the welcome page names as the LAN configuration."""
     page = await load_page(device)
     links = [link for link in page.links if SETTINGS.search(" ".join(link))]
     # The sort is stable, so the first one of the same kind stays the first
-    links.sort(key=lambda link: _LAN.search(" ".join(link)) is None)
+    for pattern in (_LAN, preferred_link):
+        links.sort(key=lambda link: pattern.search(" ".join(link)) is None)
     try:
         own_names = (await load_document(device)).own_names
     except Skipped:
@@ -92,7 +93,18 @@ async def _blank_password(device: Device) -> None:
 
 @registry.rule("9.5", "The LAN configuration has the settings that LXI requires")
 async def _settings(device: Device) -> None:
-    url = await _find_page(device)
+    await check_fields(device, _FIELDS)
+
+
+async def check_fields(
+    device: Device, fields: dict[str, str], preferred_link: re.Pattern[str] = _LAN
+) -> None:
+    """Look for settings on the LAN configuration, and log in if this is needed.
+
+    The keys of the fields say what the settings are, and the values are regular expressions for how
+    a page can name them.
+    """
+    url = await _find_page(device, preferred_link)
     answer = await _get(device, url)
     if answer.has_basic_login:
         if not device.password:
@@ -107,12 +119,12 @@ async def _settings(device: Device) -> None:
     if answer.status != 200 or page.asks_for_password:
         if answer.has_basic_login:
             raise Failed(f"The device refuses the user {device.user!r} with the given password")
-        raise ByHand(f"Log in, and check that the page has {', '.join(_FIELDS)}")
+        raise ByHand(f"Log in, and check that the page has {', '.join(fields)}")
     report_missing(
         page,
         [
             name
-            for name, pattern in _FIELDS.items()
+            for name, pattern in fields.items()
             if not re.search(pattern, page.text, re.IGNORECASE)
         ],
     )

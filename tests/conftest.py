@@ -1,3 +1,4 @@
+import ipaddress
 import socket
 import ssl
 import struct
@@ -100,6 +101,7 @@ class FakeService:
         self.hostname = b"example.local"
         self.port: int | None = port
         self.address: str | None = "127.0.0.1"
+        self.ipv6_address: str | None = None
         self.txt: list[bytes] | None = list(entries)
 
     def answer(self, name: bytes, type: int) -> bytes | None:
@@ -113,6 +115,8 @@ class FakeService:
             return b"".join(bytes([len(text)]) + text for text in self.txt or [b""])
         if (name, type) == (_name(*self.hostname.split(b".")), 1) and self.address is not None:
             return socket.inet_aton(self.address)
+        if (name, type) == (_name(*self.hostname.split(b".")), 28) and self.ipv6_address:
+            return ipaddress.IPv6Address(self.ipv6_address).packed
         return None
 
 

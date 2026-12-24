@@ -50,6 +50,7 @@ class Feature(StrEnum):
     SCPI_RAW = "scpi-raw"
     SECURITY = "security"
     VXI_11 = "vxi-11"
+    IPV6 = "ipv6"
 
 
 class Unsupported(Skipped):

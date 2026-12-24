@@ -39,6 +39,7 @@ class RecordType(IntEnum):
     A = 1
     PTR = 12
     TXT = 16
+    AAAA = 28
     SRV = 33
 
 
@@ -75,6 +76,16 @@ async def browse(address: str, types: Iterable[str]) -> list[Service]:
     client = _Client(address)
     services = await asyncio.gather(*(client.browse(type) for type in types))
     return [service for group in services for service in group]
+
+
+async def find_ipv6_addresses(address: str, hostname: str) -> set[str]:
+    """Return the IPv6 addresses that the device with this IPv4 address announces for a hostname."""
+    name = tuple(hostname.encode().rstrip(b".").split(b"."))
+    return {
+        str(ipaddress.IPv6Address(packet[offset : offset + 16]))
+        for packet, offset, length in await _Client(address).ask(name, RecordType.AAAA)
+        if length == 16
+    }
 
 
 @asynccontextmanager
@@ -159,13 +170,13 @@ class _Client:
 
     async def browse(self, type: str) -> list[Service]:
         type_name = (*type.encode().split(b"."), b"local")
-        pointers = await self._ask(type_name, RecordType.PTR)
+        pointers = await self.ask(type_name, RecordType.PTR)
         names = {_read_name(packet, offset)[0] for packet, offset, _ in pointers}
         return await asyncio.gather(*(self._resolve(type, name) for name in sorted(names)))
 
     async def _resolve(self, type: str, name: Name) -> Service:
         locations, texts = await asyncio.gather(
-            self._ask(name, RecordType.SRV), self._ask(name, RecordType.TXT)
+            self.ask(name, RecordType.SRV), self.ask(name, RecordType.TXT)
         )
         hostname = port = None
         addresses: frozenset[str] = frozenset()
@@ -174,7 +185,7 @@ class _Client:
             (port,) = struct.unpack_from("!H", packet, offset + 4)
             labels = _read_name(packet, offset + 6)[0]
             hostname = "".join(f"{label.decode('utf-8', 'replace')}." for label in labels)
-            answers = await self._ask(labels, RecordType.A)
+            answers = await self.ask(labels, RecordType.A)
             addresses = frozenset(
                 str(ipaddress.IPv4Address(packet[offset : offset + 4]))
                 for packet, offset, length in answers
@@ -184,7 +195,7 @@ class _Client:
         text = name[0].decode("utf-8", "replace") if name else ""
         return Service(type, text, hostname, port, addresses, txt)
 
-    async def _ask(self, name: Name, type: RecordType) -> list[tuple[bytes, int, int]]:
+    async def ask(self, name: Name, type: RecordType) -> list[tuple[bytes, int, int]]:
         """Return the matching records of the device: the packet, and where in it the data is."""
         loop = asyncio.get_running_loop()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
