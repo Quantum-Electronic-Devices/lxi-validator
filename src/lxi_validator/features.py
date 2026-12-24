@@ -6,7 +6,15 @@ feature has to work.
 
 from .checks import Feature, Skipped, Unsupported
 from .device import Device
-from .identification import HISLIP, Document, find_hislip_addresses, find_raw_ports, load_document
+from .identification import (
+    HISLIP,
+    VXI_11,
+    Document,
+    find_hislip_addresses,
+    find_raw_ports,
+    find_vxi_11_names,
+    load_document,
+)
 
 _DEFAULT_HISLIP_ADDRESS = ("hislip0", 4880)
 
@@ -24,6 +32,17 @@ async def find_hislip(device: Device) -> tuple[str, int]:
     if document is None or HISLIP not in document.functions:
         raise Unsupported(Feature.HISLIP, "The device does not claim to have HiSLIP")
     return sub_address, port
+
+
+async def find_vxi_11(device: Device) -> str:
+    """Return the name for VXI-11, such as inst0, if the device claims to have it."""
+    document = await _find_document(device)
+    if document and (names := find_vxi_11_names(document.addresses)):
+        return names[0]
+    is_announced = any(service.type == "_vxi-11._tcp" for service in await device.services())
+    if not is_announced and (document is None or VXI_11 not in document.functions):
+        raise Unsupported(Feature.VXI_11, "The device does not claim to have VXI-11")
+    return "inst0"
 
 
 async def find_scpi_raw(device: Device) -> int:

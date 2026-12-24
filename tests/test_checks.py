@@ -21,6 +21,10 @@ def test_good_device(fake: FakeDevice) -> None:
         "9.1.3": Status.WARNING,  # The fake device has no HTTP/2
         "10.4.3.10": Status.SKIPPED,  # It has no raw SCPI port
         "10.4.3.10-idn": Status.SKIPPED,
+        "10.1.5.1-vxi11": Status.SKIPPED,  # It has no VXI-11
+        "10.1.5.1-vxi11-identity": Status.SKIPPED,
+        "10.1-vxi11": Status.SKIPPED,
+        "10.1.2-vxi11": Status.SKIPPED,
         "9.1.4": Status.SKIPPED,  # It does not use port 443
         "20.6.1-encryption-required": Status.SKIPPED,  # HiSLIP works without encryption too
         "9.5": Status.SKIPPED,  # The validator does not know the password

@@ -6,7 +6,16 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discovery, hislip_checks, identification, name_conflicts, scpi_raw, settings, web
+from . import (
+    discovery,
+    hislip_checks,
+    identification,
+    name_conflicts,
+    scpi_raw,
+    settings,
+    vxi11,
+    web,
+)
 from .checks import Feature, Status, run
 from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, Device
 from .report import format_text, write_junit
@@ -21,6 +30,7 @@ CHECKS = [
     *web.registry.checks,
     *settings.registry.checks,
     *hislip_checks.registry.checks,
+    *vxi11.registry.checks,
     *scpi_raw.registry.checks,
     # The last ones, because they give the device other names
     *name_conflicts.registry.checks,
