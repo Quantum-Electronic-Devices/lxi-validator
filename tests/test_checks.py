@@ -21,6 +21,8 @@ def test_good_device(fake: FakeDevice) -> None:
         "9.1.3": Status.WARNING,  # The fake device has no HTTP/2
         "10.4.3.10": Status.SKIPPED,  # It has no raw SCPI port
         "9.1.4": Status.SKIPPED,  # It does not use port 443
+        "20.6.1-encryption-required": Status.SKIPPED,  # HiSLIP works without encryption too
+        "22.13.4": Status.SKIPPED,  # It does not declare LXI Security
         "9.3": Status.BY_HAND,
         "9.9": Status.BY_HAND,
     }
