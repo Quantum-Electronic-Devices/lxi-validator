@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 import pytest
 import trustme
+from fake_certificates import FakeCertificates
 from fake_hislip import FakeHislip
 
 from lxi_validator import hislip_checks, mdns
@@ -90,6 +91,7 @@ class Reply(NamedTuple):
     status: int
     content_type: str
     body: str | bytes
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 class FakeService:
@@ -152,6 +154,8 @@ class FakeDevice:
         """The answer without a login."""
         self.http_refusal = Reply(403, "application/xml", PROBLEM)
         """The answer of the LXI API without encryption."""
+        self.certificates: FakeCertificates | None = None
+        """Answers the requests about certificates."""
         self.realm = "LXI-API"
         self.protocol = "HTTP/1.1"
         self.new_names: tuple[bytes, bytes] | None = None
@@ -255,9 +259,12 @@ class FakeDevice:
                     reply = fake.http_refusal
                 elif (is_api or self.path == "/settings") and not self._is_logged_in():
                     reply = fake.refusal
-                elif self.command == "PUT" and is_api:
-                    length = int(self.headers.get("Content-Length", 0))
-                    reply = fake.write(self.path, self.rfile.read(length))
+                elif is_api:
+                    content = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                    if fake.certificates and fake.certificates.is_for(self.path):
+                        reply = Reply(*fake.certificates.answer(self.command, self.path, content))
+                    elif self.command == "PUT":
+                        reply = fake.write(self.path, content)
                 body = reply.body.encode() if isinstance(reply.body, str) else reply.body
                 body = body.replace(b"PORT", str(fake.https.server_port).encode())
                 self.send_response(reply.status)
@@ -266,6 +273,8 @@ class FakeDevice:
                         "WWW-Authenticate", f'Digest nonce="1", Basic realm="{fake.realm}"'
                     )
                 self.send_header("Content-Type", reply.content_type)
+                for header in reply.headers:
+                    self.send_header(*header)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
@@ -278,7 +287,7 @@ class FakeDevice:
                     b64encode(":".join(login).encode()).decode() for login in fake.logins
                 }
 
-            do_GET = do_POST = do_PUT = _reply
+            do_GET = do_POST = do_PUT = do_DELETE = _reply
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

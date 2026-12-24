@@ -1,7 +1,8 @@
 """Checks of devices that declare LXI Security (LXI Security Extended Function 1.1, chapter 22, and
 the certificates in the LXI API Extended Function 1.1, chapter 23.10).
 
-They change neither the certificates nor the settings.
+They change neither the certificates nor the settings. The checks that do are in
+certificate_changes.py.
 """
 
 import re
@@ -18,7 +19,7 @@ from .hislip_checks import connect_encrypted
 from .identification import NAMESPACE, SECURITY, load_document
 from .web import find_accepted_tls, load_page, report_missing
 
-_CERTIFICATES = "/lxi/api/certificates"
+CERTIFICATES = "/lxi/api/certificates"
 _LIST = "LXICertificateList"
 _LITERALS = "LXILiterals"
 _UNSECURE = re.compile(r"\b(unsecured?|insecure|not\s+secure)\b", re.IGNORECASE)
@@ -113,7 +114,7 @@ async def _secure_control(device: Device) -> None:
 @registry.rule("23.10.1.3-certificates", "The certificates need a login")
 async def _needs_login(device: Device) -> None:
     await _require_security(device)
-    url = device.url(_CERTIFICATES)
+    url = device.url(CERTIFICATES)
     answer = await send(device, "GET", url)
     if answer.status not in (401, 403):
         raise Failed(f"{url} answers with the status {answer.status}")
@@ -121,12 +122,12 @@ async def _needs_login(device: Device) -> None:
 
 @registry.rule("23.10.12", "The list of certificates is available and valid")
 async def _list(device: Device) -> None:
-    await _load_certificates(device)
+    await load_certificates(device)
 
 
 @registry.rule("23.10.3", "The names of the certificates have only letters, digits and hyphens")
 async def _names(device: Device) -> None:
-    names = [entry.get("GUID", "") for entry in await _load_certificates(device)]
+    names = [entry.get("GUID", "") for entry in await load_certificates(device)]
     if wrong := [name for name in names if not _GUID.fullmatch(name)]:
         raise Failed(f"{wrong[0]!r} is not a correct GUID")
     if len(set(names)) < len(names):
@@ -135,8 +136,8 @@ async def _names(device: Device) -> None:
 
 @registry.rule("23.10.14", "Every certificate and request can be read")
 async def _read(device: Device) -> None:
-    for entry in await _load_certificates(device):
-        url = device.url(f"{_CERTIFICATES}/{_get_guid(entry)}")
+    for entry in await load_certificates(device):
+        url = device.url(f"{CERTIFICATES}/{_get_guid(entry)}")
         answer = await get_with_login(device, url)
         kind = "pkcs10" if entry.get("Type") == "CSR" else "cms"
         if answer.content_type != f"application/{kind}":
@@ -147,10 +148,10 @@ async def _read(device: Device) -> None:
 
 @registry.rule("23.10.18.2", "The device tells which certificates are enabled")
 async def _enabled(device: Device) -> None:
-    for entry in await _load_certificates(device):
+    for entry in await load_certificates(device):
         if entry.get("Type") == "CSR":
             continue
-        url = device.url(f"{_CERTIFICATES}/{_get_guid(entry)}/enabled")
+        url = device.url(f"{CERTIFICATES}/{_get_guid(entry)}/enabled")
         value = parse_document(await get_with_login(device, url), _LITERALS).get("value", "")
         if value.strip() not in ("true", "false", "1", "0"):
             raise Failed(f"{url} has the value {value!r}")
@@ -184,9 +185,10 @@ async def _find_accepted_cipher(device: Device, ciphers: list[str]) -> str | Non
     return cipher[0] if cipher else None
 
 
-async def _load_certificates(device: Device) -> list[etree._Element]:
+async def load_certificates(device: Device) -> list[etree._Element]:
+    """Return the entries of the list, or skip the check if the device has no LXI Security."""
     await _require_security(device)
-    return list(parse_document(await get_with_login(device, device.url(_CERTIFICATES)), _LIST))
+    return list(parse_document(await get_with_login(device, device.url(CERTIFICATES)), _LIST))
 
 
 def _get_guid(entry: etree._Element) -> str:

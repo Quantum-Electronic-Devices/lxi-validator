@@ -51,6 +51,8 @@ class Answer:
     """Whether the browser should ask for a user and a password (RFC 7617)."""
     realm: str | None = None
     """What the user and the password are for, if the device wants them."""
+    transfer_encoding: str = ""
+    """The header Content-Transfer-Encoding, which LXI wants for some documents."""
 
 
 class Device:
@@ -173,6 +175,7 @@ class Device:
             body=body,
             has_basic_login=response.status_code == 401 and basic is not None,
             realm=basic and basic[1],
+            transfer_encoding=response.headers.get("content-transfer-encoding", "").lower(),
         )
 
     def localize(self, url: str, own_names: Collection[str]) -> str | None:

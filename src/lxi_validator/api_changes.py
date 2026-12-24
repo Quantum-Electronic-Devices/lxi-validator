@@ -72,11 +72,16 @@ async def _malformed(device: Device) -> None:
         check_problem(answer)
 
 
+def require_permission(device: Device) -> None:
+    """Skip the check if the user has not allowed changes."""
+    if not device.allow_changes:
+        raise Skipped("This writes to the device, so it needs --allow-changes")
+
+
 async def _read(device: Device, kind: Kind) -> Answer:
     """Return the configuration that a user with a login gets, or skip the check."""
     await require_api(device)
-    if not device.allow_changes:
-        raise Skipped("This writes to the device, so it needs --allow-changes")
+    require_permission(device)
     answer = await get_with_login(device, device.url(kind.protected_path))
     # Never send something back that is not correct
     parse_document(answer, kind.schema)
@@ -95,8 +100,11 @@ async def _send_back(device: Device, kind: Kind) -> None:
 
 
 async def _write(device: Device, kind: Kind, content: bytes) -> None:
-    """Write a configuration, and wait until the device uses it."""
-    answer = await _put(device, device.url(kind.protected_path), content)
+    await finish(device, await _put(device, device.url(kind.protected_path), content))
+
+
+async def finish(device: Device, answer: Answer) -> Answer:
+    """Wait until the device has done what it was asked for. Return its last answer."""
     try:
         async with asyncio.timeout(device.timeout):
             while answer.status == 202:
@@ -111,7 +119,8 @@ async def _write(device: Device, kind: Kind, content: bytes) -> None:
             "The device has not finished the change yet. It may need a restart."
         ) from error
     if answer.status != 200:
-        raise Failed(f"Writing gets the status {answer.status} from {answer.url}")
+        raise Failed(f"{answer.url} answers with the status {answer.status}")
+    return answer
 
 
 async def _put(device: Device, url: str, content: bytes) -> Answer:
