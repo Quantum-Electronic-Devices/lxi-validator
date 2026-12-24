@@ -75,8 +75,8 @@ jobs:
     - name: Check the types
       run: mypy
 
-  container:
-    name: Build and run the container
+  smoke-test:
+    name: Run smoke test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -87,13 +87,34 @@ jobs:
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: "3.15"
+        cache: pip
+        cache-dependency-path: requirements-dev.txt
+    - name: Install dependencies
+      run: |
+        python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
+        python -m pip install --no-deps --no-build-isolation -e .
     - name: Build the container
       run: docker build --tag lxi-validator .
-    - name: Run it without a device, which must fail with the exit code 1
+    - name: Start a device that follows all rules
+      run: |
+        python tests/smoke_device.py > "${RUNNER_TEMP}/arguments" 2> "${RUNNER_TEMP}/device.log" &
+        timeout 30s bash -c 'until test -s "${RUNNER_TEMP}/arguments"; do sleep 1; done'
+    - name: Run the container against it, which must find no fault
+      run: |
+        read -ra arguments < "${RUNNER_TEMP}/arguments"
+        docker run --rm --network host lxi-validator "${arguments[@]}"
+    - name: Run the container without a device, which must fail with the exit code 1
       run: |
         status=0
         docker run --rm lxi-validator --timeout 2 127.0.0.1 || status=$?
         test "${status}" -eq 1
+    - name: Show the messages of the device
+      if: ${{ failure() }}
+      run: cat "${RUNNER_TEMP}/device.log"
 
   # The one status check to require before a merge. It sums up the jobs in `needs`, so the rules of the repository
   # don't change with the Python versions. A new job that must pass only has to be added there.
@@ -102,7 +123,7 @@ jobs:
     needs:
     - tests
     - style
-    - container
+    - smoke-test
     # Always run: a skipped job counts as passed, so a failed job above must not skip this one
     if: ${{ always() }}
     runs-on: ubuntu-latest
