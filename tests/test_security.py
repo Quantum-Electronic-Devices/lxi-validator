@@ -5,7 +5,7 @@ from conftest import FakeDevice, Reply
 
 from lxi_validator import security
 from lxi_validator.checks import Result, Status, run
-from lxi_validator.device import Device
+from lxi_validator.device import WEAK_CIPHERS, Device
 
 DOCUMENT = "GET /lxi/identification"
 PAGE = "GET /lxi"
@@ -48,13 +48,16 @@ def secure(fake: FakeDevice) -> FakeDevice:
     return fake
 
 
-def _check(fake: FakeDevice, password: str = "secret") -> dict[str, Result]:
+def _check(
+    fake: FakeDevice, password: str = "secret", ciphers: str = WEAK_CIPHERS
+) -> dict[str, Result]:
     device = Device(
         "127.0.0.1",
         https_port=fake.https.server_port,
         http_port=fake.http.server_port,
         timeout=5,
         password=password,
+        ciphers=ciphers,
     )
     results = asyncio.run(run(security.registry.checks, device))
     return {result.check.id: result for result in results}
@@ -132,6 +135,16 @@ def test_unsecure_mode_on_the_page(secure: FakeDevice) -> None:
 def test_weak_cipher(secure: FakeDevice) -> None:
     secure.context.set_ciphers("ECDHE+CHACHA20")
     assert _others(secure) == {"22.11.6": Status.BY_HAND}
+
+
+def test_chosen_ciphers(secure: FakeDevice) -> None:
+    secure.context.set_ciphers("ECDHE+AESGCM")
+    names = [f"ECDHE-ECDSA-AES{bits}-GCM-SHA{hash}" for bits, hash in ((128, 256), (256, 384))]
+    # All of them are named, not only the first one
+    result = _check(secure, ciphers=":".join(names))["22.11.6"]
+    assert result.status is Status.BY_HAND
+    assert all(name in result.message for name in names)
+    assert _check(secure, ciphers="AES128-SHA")["22.11.6"].status is Status.PASSED
 
 
 def test_control_without_encryption(secure: FakeDevice) -> None:

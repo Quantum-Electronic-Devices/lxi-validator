@@ -47,6 +47,9 @@ skipped. They only read the settings:
 
     docker run --rm --network host --env LXI_VALIDATOR_PASSWORD ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
+`--ciphers LIST` sets which ciphers of TLS 1.2 the web server should refuse, instead of those that NIST
+does not allow. It takes the names of OpenSSL, such as `ECDHE-RSA-CHACHA20-POLY1305:AES128-SHA`.
+
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.
 They don't count as failed until the device passes them. Then the line has to be removed.

@@ -14,6 +14,8 @@ from .mdns import Service, browse
 HTTP_PORT = 80
 HTTPS_PORT = 443
 DEFAULT_USER = "admin"
+# NIST SP 800-52 allows none of these. OpenSSL ignores those that it does not have.
+WEAK_CIPHERS = "aNULL:eNULL:RC4:3DES:DES:MD5:SEED:IDEA:CAMELLIA:ARIA:CHACHA20"
 
 _MAX_BODY_BYTES = 8 << 20
 _MAX_REDIRECTS = 5
@@ -61,6 +63,7 @@ class Device:
         conflict_seconds: float | None = None,
         user: str = DEFAULT_USER,
         password: str = "",
+        ciphers: str = WEAK_CIPHERS,
     ) -> None:
         self.host = host
         self.https_port = https_port
@@ -73,6 +76,8 @@ class Device:
         self.user = user
         self.password = password
         """Empty if it is unknown."""
+        self.ciphers = ciphers
+        """What the web server should be able to refuse, in the format of OpenSSL."""
         self._answers: dict[str, Answer | NoAnswer] = {}
         self._services: list[Service] | None = None
 
@@ -184,4 +189,16 @@ def insecure_context() -> ssl.SSLContext:
     context = ssl.create_default_context()
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
+    return context
+
+
+def cipher_context(ciphers: str) -> ssl.SSLContext:
+    """Offer only these ciphers. Raises an SSLError if this computer has none of them.
+
+    TLS 1.3 is off, because Python can't choose its ciphers.
+    """
+    context = insecure_context()
+    context.maximum_version = ssl.TLSVersion.TLSv1_2
+    # Without this level, OpenSSL leaves out the weak ones
+    context.set_ciphers(f"{ciphers}:@SECLEVEL=0")
     return context

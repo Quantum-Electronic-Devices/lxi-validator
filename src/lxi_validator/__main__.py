@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import os
+import ssl
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from . import (
     web,
 )
 from .checks import Feature, Status, run
-from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, Device
+from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, WEAK_CIPHERS, Device, cipher_context
 from .report import format_text, write_junit
 
 _REQUIRE_VARIABLE = "LXI_VALIDATOR_REQUIRE"
@@ -74,6 +75,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="who logs in to the device (default: %(default)s)",
     )
     parser.add_argument(
+        "--ciphers",
+        type=_parse_ciphers,
+        metavar="LIST",
+        help="the ciphers of TLS 1.2 that the web server should refuse, with the names of OpenSSL "
+        f"and separated by colons (default: {WEAK_CIPHERS})",
+    )
+    parser.add_argument(
         "--known-faults",
         type=Path,
         metavar="FILE",
@@ -110,12 +118,26 @@ def main(arguments: Sequence[str] | None = None) -> int:
         conflict_seconds=options.name_conflicts,
         user=options.user,
         password=os.environ.get(_PASSWORD_VARIABLE, ""),
+        ciphers=options.ciphers or WEAK_CIPHERS,
     )
     results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
     print(format_text(results))
     if options.junit is not None:
         write_junit(results, options.junit)
     return int(any(result.status is Status.FAILED for result in results))
+
+
+def _parse_ciphers(text: str) -> str:
+    """Refuse names that OpenSSL would ignore, because then nothing would test them."""
+    for name in text.split(":"):
+        if name.startswith(("!", "-", "+", "@")):
+            # This changes the list instead of adding to it
+            continue
+        try:
+            cipher_context(name)
+        except ssl.SSLError as error:
+            raise argparse.ArgumentTypeError(f"this computer has no cipher {name!r}") from error
+    return text
 
 
 def _read_known_faults(path: Path) -> set[str]:
