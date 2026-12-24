@@ -82,6 +82,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         f"and separated by colons (default: {WEAK_CIPHERS})",
     )
     parser.add_argument(
+        "--required-ciphers",
+        type=_parse_required_ciphers,
+        default="",
+        metavar="LIST",
+        help="the ciphers of TLS 1.2 that the web server has to accept, in the same format",
+    )
+    parser.add_argument(
         "--known-faults",
         type=Path,
         metavar="FILE",
@@ -119,6 +126,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         user=options.user,
         password=os.environ.get(_PASSWORD_VARIABLE, ""),
         ciphers=options.ciphers or WEAK_CIPHERS,
+        required_ciphers=options.required_ciphers,
     )
     results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
     print(format_text(results))
@@ -133,11 +141,22 @@ def _parse_ciphers(text: str) -> str:
         if name.startswith(("!", "-", "+", "@")):
             # This changes the list instead of adding to it
             continue
-        try:
-            cipher_context(name)
-        except ssl.SSLError as error:
-            raise argparse.ArgumentTypeError(f"this computer has no cipher {name!r}") from error
+        _check_cipher(name)
     return text
+
+
+def _parse_required_ciphers(text: str) -> str:
+    # The server has to accept each one, so there is nothing to remove from the list
+    for name in text.split(":") if text else ():
+        _check_cipher(name)
+    return text
+
+
+def _check_cipher(name: str) -> None:
+    try:
+        cipher_context(name)
+    except ssl.SSLError as error:
+        raise argparse.ArgumentTypeError(f"this computer has no cipher {name!r}") from error
 
 
 def _read_known_faults(path: Path) -> set[str]:

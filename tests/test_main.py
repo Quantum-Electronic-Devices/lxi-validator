@@ -49,8 +49,9 @@ def test_junit(fake: FakeDevice, tmp_path: Path) -> None:
     assert any(name.startswith("10.2.5 ") for name in failures)
 
 
-def test_unknown_cipher(capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.mark.parametrize("option", ["--ciphers", "--required-ciphers"])
+def test_unknown_cipher(option: str, capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as info:
-        main(["127.0.0.1", "--ciphers", "AES128-SHA:AES128-SAH"])
+        main(["127.0.0.1", option, "AES128-SHA:AES128-SAH"])
     assert info.value.code == 2
     assert "'AES128-SAH'" in capsys.readouterr().err

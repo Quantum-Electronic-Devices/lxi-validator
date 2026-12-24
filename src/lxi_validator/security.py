@@ -11,7 +11,7 @@ from urllib.parse import quote
 from lxml import etree
 
 from .api import get_with_login, load_common, parse_document, send, step
-from .checks import ByHand, Failed, Feature, Outcome, Registry
+from .checks import ByHand, Failed, Feature, Outcome, Registry, Skipped
 from .device import Device, cipher_context
 from .features import require_function
 from .hislip_checks import connect_encrypted
@@ -80,6 +80,21 @@ async def _weak_ciphers(device: Device) -> None:
         raise ByHand(
             f"The web server accepts {', '.join(accepted)}. Check that this can be turned off."
         )
+
+
+@registry.rule("22.11.6-required", "The web server accepts the ciphers that the user requires")
+async def _required_ciphers(device: Device) -> None:
+    # The user asks for this, so it does not matter whether the device declares LXI Security
+    if not device.required_ciphers:
+        raise Skipped("This needs --required-ciphers")
+    await load_page(device)
+    refused = [
+        name
+        for name in device.required_ciphers.split(":")
+        if await find_accepted_tls(device, cipher_context(name)) is None
+    ]
+    if refused:
+        raise Failed(f"The web server refuses {', '.join(refused)}")
 
 
 @registry.rule("22.13.1", "The device can be controlled with encryption")

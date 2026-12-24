@@ -49,6 +49,8 @@ skipped. They only read the settings:
 
 `--ciphers LIST` sets which ciphers of TLS 1.2 the web server should refuse, instead of those that NIST
 does not allow. It takes the names of OpenSSL, such as `ECDHE-RSA-CHACHA20-POLY1305:AES128-SHA`.
+`--required-ciphers LIST` sets which ones it has to accept. The type of the certificate matters:
+`ECDHE-RSA-...` needs an RSA key, and `ECDHE-ECDSA-...` one with an elliptic curve.
 
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.

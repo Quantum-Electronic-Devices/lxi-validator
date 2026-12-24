@@ -64,6 +64,7 @@ class Device:
         user: str = DEFAULT_USER,
         password: str = "",
         ciphers: str = WEAK_CIPHERS,
+        required_ciphers: str = "",
     ) -> None:
         self.host = host
         self.https_port = https_port
@@ -78,6 +79,8 @@ class Device:
         """Empty if it is unknown."""
         self.ciphers = ciphers
         """What the web server should be able to refuse, in the format of OpenSSL."""
+        self.required_ciphers = required_ciphers
+        """What the web server has to accept, each one alone. Empty to leave this out."""
         self._answers: dict[str, Answer | NoAnswer] = {}
         self._services: list[Service] | None = None
 

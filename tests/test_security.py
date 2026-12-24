@@ -49,7 +49,7 @@ def secure(fake: FakeDevice) -> FakeDevice:
 
 
 def _check(
-    fake: FakeDevice, password: str = "secret", ciphers: str = WEAK_CIPHERS
+    fake: FakeDevice, password: str = "secret", ciphers: str = WEAK_CIPHERS, required: str = ""
 ) -> dict[str, Result]:
     device = Device(
         "127.0.0.1",
@@ -58,6 +58,7 @@ def _check(
         timeout=5,
         password=password,
         ciphers=ciphers,
+        required_ciphers=required,
     )
     results = asyncio.run(run(security.registry.checks, device))
     return {result.check.id: result for result in results}
@@ -66,6 +67,8 @@ def _check(
 def _others(fake: FakeDevice) -> dict[str, Status]:
     """Return the checks that did not pass."""
     results = _check(fake)
+    # The other checks do not depend on the options of this one
+    del results["22.11.6-required"]
     return {id: result.status for id, result in results.items() if result.status != Status.PASSED}
 
 
@@ -84,7 +87,7 @@ def test_device_without_security(fake: FakeDevice) -> None:
 def test_without_a_password(secure: FakeDevice) -> None:
     results = _check(secure, "")
     skipped = {id for id, result in results.items() if result.status is Status.SKIPPED}
-    assert skipped == {"23.10.12", "23.10.3", "23.10.14", "23.10.18.2"}
+    assert skipped == {"22.11.6-required", "23.10.12", "23.10.3", "23.10.14", "23.10.18.2"}
 
 
 @pytest.mark.parametrize(
@@ -145,6 +148,16 @@ def test_chosen_ciphers(secure: FakeDevice) -> None:
     assert result.status is Status.BY_HAND
     assert all(name in result.message for name in names)
     assert _check(secure, ciphers="AES128-SHA")["22.11.6"].status is Status.PASSED
+
+
+def test_required_ciphers(fake: FakeDevice) -> None:
+    # The device does not declare LXI Security
+    fake.context.set_ciphers("ECDHE+AESGCM")
+    good, bad = "ECDHE-ECDSA-AES128-GCM-SHA256", "ECDHE-ECDSA-AES128-SHA"
+    assert _check(fake, required=good)["22.11.6-required"].status is Status.PASSED
+    result = _check(fake, required=f"{good}:{bad}")["22.11.6-required"]
+    assert result.status is Status.FAILED
+    assert bad in result.message and good not in result.message
 
 
 def test_control_without_encryption(secure: FakeDevice) -> None:
