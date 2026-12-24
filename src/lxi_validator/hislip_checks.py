@@ -8,8 +8,9 @@ import secrets
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 
-from .checks import Failed, Registry, Skipped
+from .checks import Failed, Feature, Registry, Skipped, Unsupported
 from .device import Device
+from .features import find_hislip, require_function
 from .hislip import (
     VERSION_1_0,
     VERSION_1_1,
@@ -19,9 +20,8 @@ from .hislip import (
     MessageType,
     connect,
 )
-from .identification import HISLIP, SECURITY, find_hislip_addresses, load_document
+from .identification import SECURITY
 
-_DEFAULT_ADDRESS = ("hislip0", 4880)
 _MESSAGE_AVAILABLE = 0x10
 _REQUEST_SERVICE = 0x40
 # How long a client without the lock must not get an answer
@@ -35,18 +35,10 @@ _SECURITY_ERROR = 5
 registry = Registry()
 
 
-async def _find_address(device: Device) -> tuple[str, int]:
-    document = await load_document(device)
-    if HISLIP not in document.functions:
-        raise Skipped(f"The device does not declare {HISLIP}")
-    addresses = "\n".join(document.texts("Interface/InstrumentAddressString"))
-    return next(iter(find_hislip_addresses(addresses)), _DEFAULT_ADDRESS)
-
-
 async def _connect(
     device: Device, *, version: int = VERSION_2_0, encrypt_if_required: bool = True
 ) -> AbstractAsyncContextManager[Client]:
-    sub_address, port = await _find_address(device)
+    sub_address, port = await find_hislip(device)
     return connect(
         device.host,
         port,
@@ -163,7 +155,9 @@ async def _overlapped(device: Device) -> None:
         identity = await _expect_identity(client)
         await client.clear(overlapped=True)
         if not client.is_overlapped:
-            raise Skipped("The device does not have the overlapped mode")
+            raise Unsupported(
+                Feature.HISLIP_OVERLAPPED, "The device does not have the overlapped mode"
+            )
         await client.write("*IDN?")
         await client.write("*OPC?")
         _expect("The first answer", await client.read(), identity)
@@ -305,8 +299,7 @@ async def _login(device: Device) -> None:
 
 @registry.rule("22.13.4", "HiSLIP clients can log in with ANONYMOUS, PLAIN and SCRAM")
 async def _mechanisms(device: Device) -> None:
-    if SECURITY not in (await load_document(device)).functions:
-        raise Skipped(f"The device does not declare {SECURITY}")
+    await require_function(device, Feature.SECURITY, SECURITY)
     async with await _connect(device, encrypt_if_required=False) as client:
         if not client.can_encrypt:
             raise Failed("The device can't encrypt HiSLIP, and so has no login")
@@ -322,6 +315,6 @@ async def _mechanisms(device: Device) -> None:
 async def _connect_encrypted(device: Device) -> AsyncIterator[Client]:
     async with await _connect(device, encrypt_if_required=False) as client:
         if not client.can_encrypt:
-            raise Skipped("The device does not have encryption, which is optional")
+            raise Unsupported(Feature.HISLIP_ENCRYPTION, "The device does not have encryption")
         await client.encrypt()
         yield client

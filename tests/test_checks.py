@@ -20,6 +20,7 @@ def test_good_device(fake: FakeDevice) -> None:
     assert others == {
         "9.1.3": Status.WARNING,  # The fake device has no HTTP/2
         "10.4.3.10": Status.SKIPPED,  # It has no raw SCPI port
+        "10.4.3.10-idn": Status.SKIPPED,
         "9.1.4": Status.SKIPPED,  # It does not use port 443
         "20.6.1-encryption-required": Status.SKIPPED,  # HiSLIP works without encryption too
         "22.13.4": Status.SKIPPED,  # It does not declare LXI Security
@@ -108,6 +109,8 @@ def test_wrong_title_is_only_a_warning(fake: FakeDevice) -> None:
 
 def test_device_without_hislip(fake: FakeDevice) -> None:
     fake.replace(DOCUMENT, "LXI HiSLIP", "LXI IPv6")
+    # An address would still be a claim
+    fake.replace(DOCUMENT, "::hislip0,", "::inst0,")
     del fake.services["hislip"]
     results = asyncio.run(fake.check())
     hislip = {result.status for id, result in results.items() if id.startswith("20.")}

@@ -2,19 +2,23 @@
 
 import argparse
 import asyncio
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discovery, hislip_checks, identification, name_conflicts, web
-from .checks import Status, run
+from . import discovery, hislip_checks, identification, name_conflicts, scpi_raw, web
+from .checks import Feature, Status, run
 from .device import HTTP_PORT, HTTPS_PORT, Device
 from .report import format_text, write_junit
+
+_REQUIRE_VARIABLE = "LXI_VALIDATOR_REQUIRE"
 
 CHECKS = [
     *discovery.registry.checks,
     *identification.registry.checks,
     *web.registry.checks,
     *hislip_checks.registry.checks,
+    *scpi_raw.registry.checks,
     # The last ones, because they give the device other names
     *name_conflicts.registry.checks,
 ]
@@ -50,9 +54,19 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="a text file with the checks that the device does not pass yet, one number per line",
     )
     parser.add_argument(
+        "--require",
+        metavar="FEATURES",
+        default=os.environ.get(_REQUIRE_VARIABLE, ""),
+        help="optional features that the device must have, separated by commas: "
+        f"{', '.join(Feature)} (default: the environment variable {_REQUIRE_VARIABLE})",
+    )
+    parser.add_argument(
         "--junit", type=Path, metavar="FILE", help="also write the results in the JUnit format"
     )
     options = parser.parse_args(arguments)
+    required = {name.strip() for name in options.require.split(",")} - {""}
+    if unknown := required - set(Feature):
+        parser.error(f"there are no features with the names {', '.join(sorted(unknown))}")
     known_faults = set()
     if options.known_faults is not None:
         try:
@@ -69,7 +83,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         timeout=options.timeout,
         conflict_seconds=options.name_conflicts,
     )
-    results = asyncio.run(run(CHECKS, device, known_faults))
+    results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
     print(format_text(results))
     if options.junit is not None:
         write_junit(results, options.junit)

@@ -12,7 +12,8 @@ from html5lib.constants import E as HTML_ERRORS
 
 from .checks import ByHand, Failed, Registry, Skipped
 from .device import HTTPS_PORT, Answer, Device, NoAnswer, insecure_context
-from .identification import HISLIP, find_hislip_ports, load_document
+from .features import find_hislip
+from .identification import find_hislip_ports, load_document
 
 _PATH = "/lxi"
 _MAX_SHOWN_ERRORS = 5
@@ -289,7 +290,6 @@ async def _no_lxi_api(device: Device) -> None:
 @registry.rule("20.8.2", "The welcome page shows a HiSLIP address")
 async def _hislip_address(device: Device) -> None:
     page = await load_page(device)
-    if HISLIP not in (await load_document(device)).functions:
-        raise Skipped(f"The device does not declare {HISLIP}")
+    await find_hislip(device)
     if not find_hislip_ports(page.text):
         _report_missing(page, ["an address such as TCPIP::<host>::hislip0::INSTR"])
