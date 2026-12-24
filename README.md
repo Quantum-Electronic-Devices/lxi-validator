@@ -12,6 +12,7 @@ each fault. It does not replace the official conformance test.
 - Page for the LAN configuration
 - Identification document
 - LXI API: reading the configuration, login
+- LXI Security: unsecure mode, ciphers, reading the certificates
 - Raw SCPI port
 - VXI-11: discovery and identification
 - IPv6: addresses, web server, HiSLIP, settings

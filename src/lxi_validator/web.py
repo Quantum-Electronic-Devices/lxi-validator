@@ -124,6 +124,25 @@ def report_missing(page: Page, missing: list[str]) -> None:
     raise Failed(message)
 
 
+async def find_accepted_tls(device: Device, context: ssl.SSLContext) -> ssl.SSLObject | None:
+    """Return what the web server agrees to with this context, or None if it refuses."""
+    try:
+        async with asyncio.timeout(device.timeout):
+            _, writer = await asyncio.open_connection(device.host, device.https_port, ssl=context)
+    except ssl.SSLError as error:
+        if error.reason in ("NO_PROTOCOLS_AVAILABLE", "NO_CIPHERS_AVAILABLE"):
+            raise Skipped("This computer can't use what the check needs itself") from error
+        return None
+    except TimeoutError as error:
+        raise Failed("The web server does not react to a client with old encryption") from error
+    except OSError:
+        # The device ended the connection
+        return None
+    tls: ssl.SSLObject = writer.get_extra_info("ssl_object")
+    writer.close()
+    return tls
+
+
 @registry.rule("9.1-http", "The web server uses HTTP/1.1")
 async def _http_version(device: Device) -> None:
     try:
@@ -144,21 +163,9 @@ async def _old_tls(device: Device) -> None:
         warnings.simplefilter("ignore", DeprecationWarning)
         context.minimum_version = ssl.TLSVersion.TLSv1
         context.maximum_version = ssl.TLSVersion.TLSv1_1
-    try:
-        async with asyncio.timeout(device.timeout):
-            _, writer = await asyncio.open_connection(device.host, device.https_port, ssl=context)
-    except ssl.SSLError as error:
-        if error.reason == "NO_PROTOCOLS_AVAILABLE":
-            raise Skipped("This computer can't use the old versions itself") from error
-        return
-    except TimeoutError as error:
-        raise Failed("The web server does not react to a client with an old version") from error
-    except OSError:
-        # The device ended the connection
-        return
-    version = writer.get_extra_info("ssl_object").version()
-    writer.close()
-    raise Failed(f"The web server accepts {version}")
+    tls = await find_accepted_tls(device, context)
+    if tls is not None:
+        raise Failed(f"The web server accepts {tls.version()}")
 
 
 @registry.rule("9.1-html", "The welcome page is correct HTML")

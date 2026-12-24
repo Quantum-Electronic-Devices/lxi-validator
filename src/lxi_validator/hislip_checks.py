@@ -256,7 +256,7 @@ async def _damaged_header(device: Device) -> None:
 
 @registry.rule("20.6.1-encryption", "A client can encrypt the connection")
 async def _encryption(device: Device) -> None:
-    async with _connect_encrypted(device) as client:
+    async with connect_encrypted(device) as client:
         await client.log_in_anonymously()
         await _expect_identity(client)
         await client.read_status()
@@ -264,7 +264,7 @@ async def _encryption(device: Device) -> None:
 
 @registry.rule("20.6.1-encryption-end", "A client can end the encryption")
 async def _encryption_end(device: Device) -> None:
-    async with _connect_encrypted(device) as client:
+    async with connect_encrypted(device) as client:
         if client.requires_encryption:
             raise Skipped("The device requires encryption")
         await client.end_encryption()
@@ -284,7 +284,7 @@ async def _encryption_required(device: Device) -> None:
 
 @registry.rule("20.6.1-login", "The device refuses a wrong login")
 async def _login(device: Device) -> None:
-    async with _connect_encrypted(device) as client:
+    async with connect_encrypted(device) as client:
         await client.synchronous.send(
             Message(MessageType.AUTHENTICATION_START, payload=b"NOT-A-MECHANISM")
         )
@@ -312,7 +312,7 @@ async def _mechanisms(device: Device) -> None:
 
 
 @asynccontextmanager
-async def _connect_encrypted(device: Device) -> AsyncIterator[Client]:
+async def connect_encrypted(device: Device) -> AsyncIterator[Client]:
     async with await _connect(device, encrypt_if_required=False) as client:
         if not client.can_encrypt:
             raise Unsupported(Feature.HISLIP_ENCRYPTION, "The device does not have encryption")
