@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from . import (
+    api,
     discovery,
     hislip_checks,
     identification,
@@ -27,6 +28,7 @@ _PASSWORD_VARIABLE = "LXI_VALIDATOR_PASSWORD"
 CHECKS = [
     *discovery.registry.checks,
     *identification.registry.checks,
+    *api.registry.checks,
     *web.registry.checks,
     *settings.registry.checks,
     *hislip_checks.registry.checks,
