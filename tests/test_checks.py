@@ -7,6 +7,7 @@ from conftest import FakeDevice, Reply
 
 from lxi_validator import ipv6
 from lxi_validator.checks import Status
+from lxi_validator.security import registry as security_checks
 
 PAGE = "GET /lxi"
 DOCUMENT = "GET /lxi/identification"
@@ -19,6 +20,8 @@ def test_good_device(fake: FakeDevice) -> None:
     results = asyncio.run(fake.check())
     others = {id: result.status for id, result in results.items() if result.status != Status.PASSED}
     assert others == {
+        # The device does not declare LXI Security
+        **{check.id: Status.SKIPPED for check in security_checks.checks},
         "9.1.3": Status.WARNING,  # The fake device has no HTTP/2
         "10.4.3.10": Status.SKIPPED,  # It has no raw SCPI port
         "10.4.3.10-idn": Status.SKIPPED,
