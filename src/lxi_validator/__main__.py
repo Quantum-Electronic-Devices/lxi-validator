@@ -17,6 +17,7 @@ from . import (
     identification,
     ipv6,
     name_conflicts,
+    ping,
     scpi_raw,
     security,
     settings,
@@ -48,6 +49,7 @@ CHECKS = [
     *security.registry.checks,
     *hislip_checks.registry.checks,
     *vxi11.registry.checks,
+    *ping.registry.checks,
     *ipv6.registry.checks,
     *scpi_raw.registry.checks,
     # Late, because they write to the device

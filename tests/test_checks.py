@@ -1,11 +1,12 @@
 import asyncio
+import socket
 import ssl
 import warnings
 
 import pytest
 from conftest import FakeDevice, Reply
 
-from lxi_validator import api_changes, certificate_changes, ipv6
+from lxi_validator import api_changes, certificate_changes, ipv6, ping
 from lxi_validator.checks import Status
 from lxi_validator.security import registry as security_checks
 
@@ -16,7 +17,12 @@ OLD_SCHEMA = "GET /InstrumentIdentification/2.0"
 POST = "POST /lxi/identification"
 
 
-def test_good_device(fake: FakeDevice) -> None:
+def test_good_device(fake: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def is_answering(host: str, family: socket.AddressFamily) -> bool:
+        return True
+
+    # Not every computer lets the tests send a ping
+    monkeypatch.setattr(ping, "_is_answering", is_answering)
     results = asyncio.run(fake.check())
     others = {id: result.status for id, result in results.items() if result.status != Status.PASSED}
     assert others == {
@@ -43,6 +49,7 @@ def test_good_device(fake: FakeDevice) -> None:
         "9.9": Status.BY_HAND,
         # The device does not declare LXI IPv6
         **{check.id: Status.SKIPPED for check in ipv6.registry.checks},
+        "21.5.1": Status.SKIPPED,
     }
 
 
