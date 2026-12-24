@@ -12,7 +12,7 @@ each fault. It does not replace the official conformance test.
 - Page for the LAN configuration
 - Identification document
 - LXI API: reading and writing the configuration, login
-- LXI Security: unsecure mode, ciphers, reading the certificates
+- LXI Security: unsecure mode, ciphers, certificates
 - Raw SCPI port
 - VXI-11: discovery and identification
 - IPv6: addresses, web server, HiSLIP, settings
@@ -39,6 +39,8 @@ it only looks for conflicts when it starts.
 `--allow-changes` also checks writing: the validator reads the configuration through the LXI API and
 sends it back. This needs the password too. Don't use it on a device whose settings you can't restore.
 If the device keeps a fixed address for the time without DHCP, the current address replaces it.
+If it has LXI Security, the validator also adds certificates and requests, and deletes them again. For
+a moment, clients see another certificate. Some devices drop an old request to make room for a new one.
 
 Optional features are checked if the device claims to have them, and have to work then. Otherwise
 they are skipped. To require some of them, name them with `--require` or in an environment variable:

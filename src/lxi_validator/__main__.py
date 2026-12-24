@@ -11,6 +11,7 @@ from pathlib import Path
 from . import (
     api,
     api_changes,
+    certificate_changes,
     discovery,
     hislip_checks,
     identification,
@@ -51,6 +52,7 @@ CHECKS = [
     *scpi_raw.registry.checks,
     # Late, because they write to the device
     *api_changes.registry.checks,
+    *certificate_changes.registry.checks,
     # The last ones, because they give the device other names
     *name_conflicts.registry.checks,
 ]
@@ -84,9 +86,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--allow-changes",
         action="store_true",
-        help="also read the configuration through the LXI API and send it back. This needs the "
-        "password. A fixed address that the device keeps for the time without DHCP is replaced by "
-        "the current address.",
+        help="also write to the device: send the configuration back through the LXI API, and add "
+        "and delete certificates. This needs the password. A fixed address that the device keeps "
+        "for the time without DHCP is replaced by the current address.",
     )
     parser.add_argument(
         "--user",
