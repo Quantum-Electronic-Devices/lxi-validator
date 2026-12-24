@@ -18,7 +18,7 @@ _PROBLEM_NAMESPACE = "http://lxistandard.org/schemas/LXIProblemDetails/1.0"
 _XSI = "http://www.w3.org/2001/XMLSchema-instance"
 _XS = "http://www.w3.org/2001/XMLSchema"
 
-_PATH = "/lxi/identification"
+PATH = "/lxi/identification"
 _SCHEMA_PATH = "/lxi/schemas/InstrumentIdentification/2.0"
 _OLD_SCHEMA_PATH = "/InstrumentIdentification/2.0"
 
@@ -86,21 +86,21 @@ class Document:
 async def load_document(device: Device) -> Document:
     """Return the document for a check that builds on it, or skip that check."""
     try:
-        return Document(parse_xml((await _get(device, _PATH)).body))
+        return Document(parse_xml((await _get(device, PATH)).body))
     except Failed as error:
         raise Skipped("There is no readable identification document") from error
 
 
 @registry.rule("23.10.7", "The identification document is available and valid")
 async def _document(device: Device) -> None:
-    root = parse_xml((await _get(device, _PATH)).body)
+    root = parse_xml((await _get(device, PATH)).body)
     validate_xml(root, "InstrumentIdentification-2.0.xsd")
 
 
 @registry.rule("23.10.7.1", "The identification document has the content type text/xml")
 async def _content_type(device: Device) -> None:
     await load_document(device)
-    content_type = (await _get(device, _PATH)).content_type
+    content_type = (await _get(device, PATH)).content_type
     if content_type != "text/xml":
         raise Failed(f"The content type is {content_type or 'missing'}")
 
@@ -131,7 +131,7 @@ async def _schema_path(device: Device) -> None:
 @registry.rule("23.10.1", "A device with HTTP offers the identification document there as well")
 async def _without_encryption(device: Device) -> None:
     await load_document(device)
-    url = device.url(_PATH, encrypted=False)
+    url = device.url(PATH, encrypted=False)
     try:
         answer = await device.get(url)
     except NoAnswer as error:
@@ -146,7 +146,7 @@ async def _method_not_allowed(device: Device) -> None:
     await load_document(device)
     answer = await _post(device)
     if answer.status != 405:
-        raise Failed(f"POST {_PATH} answers with the status {answer.status}")
+        raise Failed(f"POST {PATH} answers with the status {answer.status}")
 
 
 @registry.rule("23.10.4.4", "An error comes with an LXIProblemDetails document")
@@ -154,7 +154,7 @@ async def _problem_details(device: Device) -> None:
     await load_document(device)
     answer = await _post(device)
     if not 400 <= answer.status < 500:
-        raise Skipped(f"POST {_PATH} is not an error for this device")
+        raise Skipped(f"POST {PATH} is not an error for this device")
     check_problem(answer)
 
 
@@ -276,7 +276,7 @@ async def get_url(device: Device, url: str) -> Answer:
 
 async def _post(device: Device) -> Answer:
     try:
-        return await device.request("POST", device.url(_PATH))
+        return await device.request("POST", device.url(PATH))
     except NoAnswer as error:
         raise Failed(str(error)) from error
 
