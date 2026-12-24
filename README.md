@@ -6,7 +6,7 @@ each fault. It does not replace the official conformance test.
 
 ## Features
 
-- Discovery with mDNS and DNS-SD
+- Discovery with mDNS and DNS-SD, including name conflicts
 - HTTPS server
 - Welcome page
 - Identification document
@@ -25,6 +25,10 @@ device in the same network.
 
 The numbers in the report are those of the rules in the LXI documents. The exit code is 1 if the
 device breaks a rule. A recommendation that it does not follow is only a warning.
+
+`--name-conflicts SECONDS` also checks what the device does if another one has its names. The device
+then gets new names and keeps them, so this is off by default. Restart the device during this time if
+it only looks for conflicts when it starts.
 
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.

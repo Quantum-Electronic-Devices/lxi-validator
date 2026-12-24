@@ -9,7 +9,8 @@ import ipaddress
 import secrets
 import socket
 import struct
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -18,9 +19,16 @@ MDNS_ADDRESS = ("224.0.0.251", 5353)
 _HEADER = struct.Struct("!6H")
 _RECORD = struct.Struct("!HHIH")
 _IS_RESPONSE = 0x8000
+_IS_AUTHORITATIVE = 0x0400
 _CLASS_IN = 1
 # The highest bit tells other caches to drop what they know. It is not a part of the class.
 _CLASS_MASK = 0x7FFF
+_DROP_OTHERS = 0x8000
+_ANY = 255
+_LIFETIME_SECONDS = 120
+# An address for examples (RFC 5737). No device has it, so it differs from that of the device.
+_OTHER_ADDRESS = "192.0.2.1"
+_OTHER_HOSTNAME = (b"lxi-validator", b"local")
 _POINTER = 0xC0
 # Packets get lost, so every question is asked again after a while
 _ATTEMPTS = 3
@@ -67,6 +75,82 @@ async def browse(address: str, types: Iterable[str]) -> list[Service]:
     client = _Client(address)
     services = await asyncio.gather(*(client.browse(type) for type in types))
     return [service for group in services for service in group]
+
+
+@asynccontextmanager
+async def occupy(address: str, services: Iterable[Service]) -> AsyncIterator[None]:
+    """Claim the names of these services, as if they belonged to another device.
+
+    The device with this IPv4 address has to notice this at once (RFC 6762, chapter 9), or when it
+    looks for free names the next time.
+    """
+    loop = asyncio.get_running_loop()
+    interface = socket.inet_aton(_find_own_address(address))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.setblocking(False)
+        # The operating system may have an mDNS service at this port
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+        sock.bind(("", MDNS_ADDRESS[1]))
+        group = socket.inet_aton(MDNS_ADDRESS[0])
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, group + interface)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, interface)
+        occupant = _Occupant(services)
+        await loop.sock_sendto(sock, occupant.announce(_LIFETIME_SECONDS), MDNS_ADDRESS)
+        task = asyncio.create_task(occupant.serve(sock))
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.wait([task])
+            # Nobody has the names any more
+            await loop.sock_sendto(sock, occupant.announce(0), MDNS_ADDRESS)
+
+
+class _Occupant:
+    """Answers questions about names that belong to a device."""
+
+    def __init__(self, services: Iterable[Service]) -> None:
+        self._records: dict[tuple[Name, int], bytes] = {}
+        for service in services:
+            type = (*service.type.encode().split(b"."), b"local")
+            name = (service.name.encode(), *type)
+            # The port 9 discards everything
+            location = struct.pack("!3H", 0, 0, 9) + _write_name(_OTHER_HOSTNAME)
+            self._records[type, RecordType.PTR] = _write_name(name)
+            self._records[name, RecordType.SRV] = location
+            self._records[name, RecordType.TXT] = b"\0"
+            if service.hostname is not None:
+                hostname = tuple(service.hostname.encode().rstrip(b".").split(b"."))
+                self._records[hostname, RecordType.A] = socket.inet_aton(_OTHER_ADDRESS)
+
+    def announce(self, lifetime: int) -> bytes:
+        return self._pack(list(self._records), lifetime)
+
+    async def serve(self, sock: socket.socket) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            packet = await loop.sock_recv(sock, 65535)
+            wanted = {
+                key
+                for name, type in _find_questions(packet)
+                for key in self._records
+                if _fold(name) == _fold(key[0]) and type in (key[1], _ANY)
+            }
+            if wanted:
+                answer = self._pack(sorted(wanted), _LIFETIME_SECONDS)
+                await loop.sock_sendto(sock, answer, MDNS_ADDRESS)
+
+    def _pack(self, keys: list[tuple[Name, int]], lifetime: int) -> bytes:
+        packet = _HEADER.pack(0, _IS_RESPONSE | _IS_AUTHORITATIVE, 0, len(keys), 0, 0)
+        for name, type in keys:
+            data = self._records[name, type]
+            # Many devices can have a service of the same type, so its pointers are kept
+            record_class = _CLASS_IN | (0 if type == RecordType.PTR else _DROP_OTHERS)
+            packet += _write_name(name) + _RECORD.pack(type, record_class, lifetime, len(data))
+            packet += data
+        return packet
 
 
 class _Client:
@@ -164,6 +248,20 @@ def _find_records(packet: bytes, name: Name, type: RecordType) -> list[tuple[byt
         return records
     except (struct.error, IndexError, ValueError):
         # This packet is damaged. Without another one the record counts as missing.
+        return []
+
+
+def _find_questions(packet: bytes) -> list[tuple[Name, int]]:
+    try:
+        _, flags, count, *_ = _HEADER.unpack_from(packet)
+        questions = []
+        offset = _HEADER.size
+        for _ in range(0 if flags & _IS_RESPONSE else count):
+            name, offset = _read_name(packet, offset)
+            questions.append((name, struct.unpack_from("!H", packet, offset)[0]))
+            offset += 4
+        return questions
+    except (struct.error, IndexError, ValueError):
         return []
 
 
