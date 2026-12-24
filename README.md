@@ -33,6 +33,7 @@ each fault. It does not replace the official conformance test.
 - LXI Security: unsecure mode, ciphers, certificates
 - Raw SCPI port
 - VXI-11: discovery and identification
+- Clock synchronization, event messages, wired trigger bus, timestamps: web pages, port for events
 - Ping over IPv4 and IPv6
 - IPv6: addresses, mDNS, web server, LXI API, control, settings
 - HiSLIP: both modes, status byte, service request, device clear, locking, encryption, login

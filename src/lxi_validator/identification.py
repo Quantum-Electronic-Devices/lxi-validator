@@ -22,21 +22,25 @@ PATH = "/lxi/identification"
 _SCHEMA_PATH = "/lxi/schemas/InstrumentIdentification/2.0"
 _OLD_SCHEMA_PATH = "/InstrumentIdentification/2.0"
 
+CLOCK_SYNCHRONIZATION = "LXI Clock Synchronization"
+EVENT_MESSAGING = "LXI Event Messaging"
 HISLIP = "LXI HiSLIP"
 IPV6 = "LXI IPv6"
 SECURITY = "LXI Security"
+TIMESTAMPED_DATA = "LXI Timestamped Data"
+TRIGGER_BUS = "LXI Wired Trigger Bus"
 VXI_11 = "LXI VXI-11 Discovery and Identification"
 _HISLIP_PORT = 4880
 _EXTENDED_FUNCTIONS = {
-    "LXI Clock Synchronization",
+    CLOCK_SYNCHRONIZATION,
     "LXI Event Log",
-    "LXI Event Messaging",
+    EVENT_MESSAGING,
     HISLIP,
     IPV6,
-    "LXI Security",
-    "LXI Timestamped Data",
+    SECURITY,
+    TIMESTAMPED_DATA,
     VXI_11,
-    "LXI Wired Trigger Bus",
+    TRIGGER_BUS,
 }
 _HISLIP_ADDRESS = re.compile(
     r"TCPIP::(?:[^:@\s]*@)?(?:\[[^]\s]+\]|[^:\s]+)::(?P<sub_address>hislip[^:,\s]*)(?:,(?P<port>\d+))?(?:::INSTR)?",
@@ -47,7 +51,8 @@ _VXI_11_ADDRESS = re.compile(
 )
 _RAW_ADDRESS = re.compile(r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(\d+)::SOCKET", re.IGNORECASE)
 # The validator has checks of them
-_CHECKED_FUNCTIONS = {HISLIP, IPV6, SECURITY, VXI_11}
+# Programs only reach the event log with the driver
+_CHECKED_FUNCTIONS = _EXTENDED_FUNCTIONS - {"LXI Event Log"}
 
 registry = Registry()
 
