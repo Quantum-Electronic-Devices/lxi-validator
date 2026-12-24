@@ -112,6 +112,8 @@ class FakeDevice:
             "POST /lxi/identification": Reply(405, "application/xml", PROBLEM),
         }
         self.protocol = "HTTP/1.1"
+        self.new_names: tuple[bytes, bytes] | None = None
+        """The service name and the hostname to use after another device has taken the old ones."""
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
@@ -154,6 +156,11 @@ class FakeDevice:
         class Handler(BaseRequestHandler):
             def handle(self) -> None:
                 packet, sock = self.request
+                if packet[2] & 0x80:
+                    # Not a question, but the announcement of another device
+                    for service in fake.services.values() if fake.new_names else ():
+                        service.name, service.hostname = fake.new_names
+                    return
                 name, type = packet[12:-4], struct.unpack("!2H", packet[-4:])[0]
                 found = (service.answer(name, type) for service in fake.services.values())
                 for data in dict.fromkeys(found):

@@ -52,11 +52,16 @@ class Device:
         https_port: int = HTTPS_PORT,
         http_port: int = HTTP_PORT,
         timeout: float = 10,
+        conflict_seconds: float | None = None,
     ) -> None:
         self.host = host
         self.https_port = https_port
         self.http_port = http_port
         self.timeout = timeout
+        self.conflict_seconds = conflict_seconds
+        """How long to take the names of the device, or None to leave them alone."""
+        self.names_after_conflict: tuple[Service, Service] | None = None
+        """A service before and after the names were taken."""
         self._answers: dict[str, Answer | NoAnswer] = {}
         self._services: list[Service] | None = None
 
@@ -71,12 +76,15 @@ class Device:
         """Return the LXI services that the device announces with mDNS."""
         if self._services is None:
             try:
-                address = await self.find_address()
-                self._services = await browse(address, _SERVICE_TYPES)
+                self._services = await self.browse(*_SERVICE_TYPES)
             except OSError:
                 # The name of the device is unknown, or its network can't be reached
                 self._services = []
         return self._services
+
+    async def browse(self, *types: str) -> list[Service]:
+        """Ask for the services of these types again."""
+        return await browse(await self.find_address(), types)
 
     def url(self, path: str, *, encrypted: bool = True) -> str:
         """Return the address of a path on the device."""

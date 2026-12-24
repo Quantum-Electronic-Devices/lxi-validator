@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discovery, hislip_checks, identification, web
+from . import discovery, hislip_checks, identification, name_conflicts, web
 from .checks import Status, run
 from .device import HTTP_PORT, HTTPS_PORT, Device
 from .report import format_text, write_junit
@@ -15,6 +15,8 @@ CHECKS = [
     *identification.registry.checks,
     *web.registry.checks,
     *hislip_checks.registry.checks,
+    # The last ones, because they give the device other names
+    *name_conflicts.registry.checks,
 ]
 
 
@@ -33,6 +35,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         default=10,
         metavar="SECONDS",
         help="how long to wait for an answer (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--name-conflicts",
+        type=float,
+        metavar="SECONDS",
+        help="also take the names of the device in mDNS, and wait this long for new ones. "
+        "Some devices have to be restarted in this time. The device then keeps its new names.",
     )
     parser.add_argument(
         "--known-faults",
@@ -58,6 +67,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         https_port=options.https_port,
         http_port=options.http_port,
         timeout=options.timeout,
+        conflict_seconds=options.name_conflicts,
     )
     results = asyncio.run(run(CHECKS, device, known_faults))
     print(format_text(results))
