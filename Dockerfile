@@ -1,4 +1,5 @@
-FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
+# To be replaced by plain Alpine when that has Python 3.15, which choosing the ciphers of TLS 1.3 needs
+FROM python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
 
 # Connects the published container with this repository
 LABEL org.opencontainers.image.source=https://github.com/Quantum-Electronic-Devices/lxi-validator
