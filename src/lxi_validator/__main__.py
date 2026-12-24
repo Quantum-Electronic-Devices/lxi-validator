@@ -8,6 +8,7 @@ from pathlib import Path
 
 from . import (
     api,
+    api_changes,
     discovery,
     hislip_checks,
     identification,
@@ -38,6 +39,8 @@ CHECKS = [
     *vxi11.registry.checks,
     *ipv6.registry.checks,
     *scpi_raw.registry.checks,
+    # Late, because they write to the device
+    *api_changes.registry.checks,
     # The last ones, because they give the device other names
     *name_conflicts.registry.checks,
 ]
@@ -67,6 +70,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         metavar="SECONDS",
         help="also take the names of the device in mDNS, and wait this long for new ones. "
         "Some devices have to be restarted in this time. The device then keeps its new names.",
+    )
+    parser.add_argument(
+        "--allow-changes",
+        action="store_true",
+        help="also read the configuration through the LXI API and send it back. This needs the "
+        "password. A fixed address that the device keeps for the time without DHCP is replaced by "
+        "the current address.",
     )
     parser.add_argument(
         "--user",
@@ -108,6 +118,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
         http_port=options.http_port,
         timeout=options.timeout,
         conflict_seconds=options.name_conflicts,
+        allow_changes=options.allow_changes,
         user=options.user,
         password=os.environ.get(_PASSWORD_VARIABLE, ""),
     )

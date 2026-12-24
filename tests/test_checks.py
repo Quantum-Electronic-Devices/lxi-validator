@@ -5,7 +5,7 @@ import warnings
 import pytest
 from conftest import FakeDevice, Reply
 
-from lxi_validator import ipv6
+from lxi_validator import api_changes, ipv6
 from lxi_validator.checks import Status
 from lxi_validator.security import registry as security_checks
 
@@ -36,6 +36,8 @@ def test_good_device(fake: FakeDevice) -> None:
         "22.13.4": Status.SKIPPED,  # It does not declare LXI Security
         "10.3.1.1": Status.SKIPPED,  # The device keeps its names unless the user wants this
         "10.4.2.3": Status.SKIPPED,
+        # The validator does not write unless the user wants this
+        **{check.id: Status.SKIPPED for check in api_changes.registry.checks},
         "9.3": Status.BY_HAND,
         "9.9": Status.BY_HAND,
         # The device does not declare LXI IPv6
