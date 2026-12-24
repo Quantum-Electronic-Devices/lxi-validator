@@ -6,17 +6,20 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discovery, hislip_checks, identification, name_conflicts, scpi_raw, web
+from . import discovery, hislip_checks, identification, name_conflicts, scpi_raw, settings, web
 from .checks import Feature, Status, run
-from .device import HTTP_PORT, HTTPS_PORT, Device
+from .device import DEFAULT_USER, HTTP_PORT, HTTPS_PORT, Device
 from .report import format_text, write_junit
 
 _REQUIRE_VARIABLE = "LXI_VALIDATOR_REQUIRE"
+# Not an option, because everyone on the computer can see those
+_PASSWORD_VARIABLE = "LXI_VALIDATOR_PASSWORD"
 
 CHECKS = [
     *discovery.registry.checks,
     *identification.registry.checks,
     *web.registry.checks,
+    *settings.registry.checks,
     *hislip_checks.registry.checks,
     *scpi_raw.registry.checks,
     # The last ones, because they give the device other names
@@ -29,6 +32,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="lxi-validator",
         description="Check whether a device follows the LXI specifications.",
+        epilog=f"The environment variable {_PASSWORD_VARIABLE} can contain the password of the "
+        "device. Without it, some checks are skipped.",
     )
     parser.add_argument("host", help="the address or the name of the device")
     parser.add_argument("--https-port", type=int, default=HTTPS_PORT, metavar="PORT")
@@ -46,6 +51,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
         metavar="SECONDS",
         help="also take the names of the device in mDNS, and wait this long for new ones. "
         "Some devices have to be restarted in this time. The device then keeps its new names.",
+    )
+    parser.add_argument(
+        "--user",
+        default=DEFAULT_USER,
+        help="who logs in to the device (default: %(default)s)",
     )
     parser.add_argument(
         "--known-faults",
@@ -82,6 +92,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
         http_port=options.http_port,
         timeout=options.timeout,
         conflict_seconds=options.name_conflicts,
+        user=options.user,
+        password=os.environ.get(_PASSWORD_VARIABLE, ""),
     )
     results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
     print(format_text(results))

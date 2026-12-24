@@ -9,6 +9,7 @@ each fault. It does not replace the official conformance test.
 - Discovery with mDNS and DNS-SD, including name conflicts
 - HTTPS server
 - Welcome page
+- Page for the LAN configuration
 - Identification document
 - Raw SCPI port
 - HiSLIP: both modes, status byte, service request, device clear, locking, encryption, login
@@ -35,6 +36,12 @@ Optional features are checked if the device claims to have them, and have to wor
 they are skipped. To require some of them, name them with `--require` or in an environment variable:
 
     docker run --rm --network host --env LXI_VALIDATOR_REQUIRE=hislip,hislip-encryption ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
+
+Some checks have to log in to the device. For them, put the password into the environment variable
+`LXI_VALIDATOR_PASSWORD`, and use `--user` if the user is not `admin`. Without a password they are
+skipped. They only read the settings:
+
+    docker run --rm --network host --env LXI_VALIDATOR_PASSWORD ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.

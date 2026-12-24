@@ -23,6 +23,7 @@ def test_good_device(fake: FakeDevice) -> None:
         "10.4.3.10-idn": Status.SKIPPED,
         "9.1.4": Status.SKIPPED,  # It does not use port 443
         "20.6.1-encryption-required": Status.SKIPPED,  # HiSLIP works without encryption too
+        "9.5": Status.SKIPPED,  # The validator does not know the password
         "22.13.4": Status.SKIPPED,  # It does not declare LXI Security
         "10.3.1.1": Status.SKIPPED,  # The device keeps its names unless the user wants this
         "10.4.2.3": Status.SKIPPED,

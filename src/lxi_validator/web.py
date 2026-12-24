@@ -19,7 +19,7 @@ _PATH = "/lxi"
 _MAX_SHOWN_ERRORS = 5
 _MAC_ADDRESS = re.compile(r"\b[0-9A-F]{2}([-:])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}\b", re.IGNORECASE)
 _IPV4_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
-_SETTINGS = re.compile(r"\b(lan|network|ip|config\w*|settings?)\b", re.IGNORECASE)
+SETTINGS = re.compile(r"\b(lan|network|ip|config\w*|settings?)\b", re.IGNORECASE)
 
 registry = Registry()
 
@@ -28,6 +28,7 @@ class Page:
     """A web page, as a browser would show it."""
 
     def __init__(self, answer: Answer) -> None:
+        self.url = answer.url
         parser = html5lib.HTMLParser(namespaceHTMLElements=False)
         self.root: Element = parser.parse(answer.body, transport_encoding=answer.charset)
         self.errors = [
@@ -55,6 +56,19 @@ class Page:
         styles = [element.text or "" for element in self.root.iter("style")]
         styles += [element.get("style", "") for element in self.root.iter()]
         return any("url(" in style for style in styles)
+
+    @property
+    def asks_for_password(self) -> bool:
+        return self.has("input[@type='password']")
+
+    @property
+    def links(self) -> list[tuple[str, str]]:
+        """What the links say, and where they go."""
+        return [
+            (" ".join(_texts(element)), href)
+            for element in self.root.iter("a")
+            if (href := element.get("href"))
+        ]
 
     @property
     def controls(self) -> list[str]:
@@ -101,7 +115,7 @@ async def load_page(device: Device) -> Page:
         raise Skipped("There is no welcome page") from error
 
 
-def _report_missing(page: Page, missing: list[str]) -> None:
+def report_missing(page: Page, missing: list[str]) -> None:
     if not missing:
         return
     message = f"The page does not show: {', '.join(missing)}"
@@ -201,7 +215,7 @@ async def _items(device: Device) -> None:
     addresses = document.texts("Interface/IPAddress")
     if not (any(map(page.shows, addresses)) if addresses else _IPV4_ADDRESS.search(page.text)):
         missing.append("IP address")
-    _report_missing(page, missing)
+    report_missing(page, missing)
 
 
 def _squeeze(text: str) -> str:
@@ -216,7 +230,7 @@ async def _functions(device: Device) -> None:
     missing = [f"LXI version {version}" for version in document.texts("LXIVersion")]
     missing = [text for text in missing if not page.shows(text.rpartition(" ")[2])]
     missing += [name for name in document.functions if name != "LXI API" and not page.shows(name)]
-    _report_missing(page, missing)
+    report_missing(page, missing)
 
 
 @registry.rule("9.2.1", "The welcome page shows a VISA address without a board number")
@@ -224,7 +238,7 @@ async def _visa_address(device: Device) -> None:
     page = await load_page(device)
     boards = re.findall(r"\bTCPIP(\d*)::\S+", page.text, re.IGNORECASE)
     if not boards:
-        _report_missing(page, ["an address such as TCPIP::<host>::INSTR"])
+        report_missing(page, ["an address such as TCPIP::<host>::INSTR"])
     if any(boards):
         raise Failed("The number after TCPIP must be missing, because only the client knows it")
 
@@ -265,7 +279,7 @@ async def _identify(device: Device) -> None:
 @registry.rule("9.4", "The welcome page links to the LAN configuration")
 async def _settings_link(device: Device) -> None:
     page = await load_page(device)
-    if any(map(_SETTINGS.search, page.controls)):
+    if any(map(SETTINGS.search, page.controls)):
         return
     if page.controls or page.has("script", "frame", "iframe"):
         raise ByHand("No link names the LAN configuration. Check whether it is easy to find.")
@@ -292,4 +306,4 @@ async def _hislip_address(device: Device) -> None:
     page = await load_page(device)
     await find_hislip(device)
     if not find_hislip_ports(page.text):
-        _report_missing(page, ["an address such as TCPIP::<host>::hislip0::INSTR"])
+        report_missing(page, ["an address such as TCPIP::<host>::hislip0::INSTR"])
