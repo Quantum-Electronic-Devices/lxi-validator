@@ -4,6 +4,19 @@ Checks over the network whether a device follows the
 [LXI specifications](https://public.lxistandard.org/specifications.html), and names the rule behind
 each fault. It does not replace the official conformance test.
 
+<!-- START doctoc generated TOC please keep comment here to allow auto update -->
+<!-- DON'T EDIT THIS SECTION, INSTEAD RE-RUN doctoc TO UPDATE -->
+
+## Contents
+
+- [Features](#features)
+- [Setup](#setup)
+- [Usage](#usage)
+- [Development](#development)
+- [Licence](#licence)
+
+<!-- END doctoc -->
+
 ## Features
 
 - Discovery with mDNS and DNS-SD, including name conflicts
@@ -74,10 +87,12 @@ Python 3.12 or newer.
 
     python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
     python -m pip install --no-deps --no-build-isolation -e .
-    ruff check
-    ruff format --check
-    mypy
+    pre-commit install
+    pre-commit run --all-files
     pytest
+
+The hooks of pre-commit check the style and the types, and update the table of contents. After
+`pre-commit install`, they run before each commit. CI runs them too.
 
 After a change of the dependencies in `pyproject.toml`, write the files with the pinned versions again
 with [uv](https://docs.astral.sh/uv/):

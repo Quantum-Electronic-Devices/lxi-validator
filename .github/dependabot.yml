@@ -24,3 +24,14 @@ updates:
     interval: daily
   commit-message:
     prefix: "[docker] "
+
+- package-ecosystem: pre-commit
+  directory: /
+  schedule:
+    interval: daily
+  commit-message:
+    prefix: "[pre-commit] "
+  groups:
+    # One PR for all hooks
+    hooks:
+      patterns: [ "*" ]
