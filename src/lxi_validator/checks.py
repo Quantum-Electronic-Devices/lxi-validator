@@ -1,8 +1,8 @@
 """What a check is, and how the checks run."""
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from dataclasses import dataclass
-from enum import Enum
+from enum import Enum, StrEnum
 
 from .device import Device
 
@@ -38,6 +38,24 @@ class Skipped(Outcome):
     """The rule does not apply to this device, or something it builds on is missing."""
 
     status = Status.SKIPPED
+
+
+class Feature(StrEnum):
+    """What a device can have, but does not need."""
+
+    HISLIP = "hislip"
+    HISLIP_ENCRYPTION = "hislip-encryption"
+    HISLIP_OVERLAPPED = "hislip-overlapped"
+    SCPI_RAW = "scpi-raw"
+    SECURITY = "security"
+
+
+class Unsupported(Skipped):
+    """The device does not have an optional feature. Only a fault if the user requires it."""
+
+    def __init__(self, feature: Feature, message: str) -> None:
+        super().__init__(message)
+        self.feature = feature
 
 
 type Function = Callable[[Device], Awaitable[None]]
@@ -85,22 +103,33 @@ class Registry:
 
 
 async def run(
-    checks: Iterable[Check], device: Device, known_faults: Iterable[str] = ()
+    checks: Iterable[Check],
+    device: Device,
+    known_faults: Iterable[str] = (),
+    required_features: Collection[Feature] = (),
 ) -> list[Result]:
     """Run the checks one after the other, because some devices accept only a few connections.
 
     A known fault is a check that the device is not expected to pass yet. If it passes, it counts
     as failed, so that the list of known faults stays up to date.
+
+    A check of a required feature fails if the device does not have the feature.
     """
     known = set(known_faults)
-    return [await _run_check(check, device, check.id in known) for check in checks]
+    return [
+        await _run_check(check, device, check.id in known, required_features) for check in checks
+    ]
 
 
-async def _run_check(check: Check, device: Device, is_known: bool) -> Result:
+async def _run_check(
+    check: Check, device: Device, is_known: bool, required_features: Collection[Feature]
+) -> Result:
     try:
         await check.function(device)
     except Outcome as outcome:
         status = outcome.status
+        if isinstance(outcome, Unsupported) and outcome.feature in required_features:
+            status = Status.FAILED
         if status is Status.FAILED and is_known:
             status = Status.KNOWN
         elif status is Status.FAILED and check.is_recommendation:

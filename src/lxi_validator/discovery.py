@@ -9,7 +9,8 @@ import re
 
 from .checks import ByHand, Failed, Registry, Skipped
 from .device import Device, NoAnswer
-from .identification import HISLIP, find_hislip_ports, load_document
+from .features import find_hislip, find_scpi_raw
+from .identification import find_hislip_ports, load_document
 from .mdns import Service
 from .web import find_mdns_hostnames, load_page
 
@@ -29,7 +30,6 @@ _OTHER_KEYS = {"txtvers", "address", "visaaddress"}
 # Such as "colour.example.com"
 _VENDOR_KEY = re.compile(r"[^.]+(\.[a-z0-9-]+)+\.[a-z0-9-]+", re.IGNORECASE)
 _MAX_TXT_BYTES = 512
-_SOCKET_ADDRESS = re.compile(r"TCPIP::.+::\d+::SOCKET", re.IGNORECASE)
 
 registry = Registry()
 
@@ -178,10 +178,7 @@ async def _txt_length(device: Device) -> None:
 @registry.recommendation("10.4.3.10", "A device with a raw SCPI port announces _scpi-raw._tcp")
 async def _scpi_raw(device: Device) -> None:
     services = await _load_services(device)
-    document = await load_document(device)
-    addresses = document.texts("Interface/InstrumentAddressString")
-    if not any(map(_SOCKET_ADDRESS.fullmatch, addresses)):
-        raise Skipped("The identification document contains no address of a raw port")
+    await find_scpi_raw(device)
     if not any(service.type == _SCPI_RAW for service in services):
         raise Failed("The device does not announce it")
 
@@ -209,8 +206,7 @@ async def _shown_service_name(device: Device) -> None:
 @registry.rule("20.7.1", "A device with HiSLIP announces _hislip._tcp")
 async def _hislip(device: Device) -> None:
     services = await _load_services(device)
-    if HISLIP not in (await load_document(device)).functions:
-        raise Skipped(f"The device does not declare {HISLIP}")
+    await find_hislip(device)
     if not any(service.type == _HISLIP for service in services):
         raise Failed("The device does not announce it")
 
@@ -224,7 +220,7 @@ async def _hislip_identity(device: Device) -> None:
 async def _hislip_port(device: Device) -> None:
     services = await _load_services(device, _HISLIP)
     document = await load_document(device)
-    ports = find_hislip_ports("\n".join(document.texts("Interface/InstrumentAddressString")))
+    ports = find_hislip_ports(document.addresses)
     for service in services:
         if ports and service.port not in ports:
             raise Failed(f"The port is {service.port}, but the identification has {min(ports)}")

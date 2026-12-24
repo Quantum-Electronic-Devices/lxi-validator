@@ -10,7 +10,7 @@ from importlib import resources
 
 from lxml import etree
 
-from .checks import Failed, Registry, Skipped
+from .checks import ByHand, Failed, Feature, Registry, Skipped, Unsupported
 from .device import Answer, Device, NoAnswer
 
 NAMESPACE = "http://lxistandard.org/schemas/InstrumentIdentification/2.0"
@@ -40,6 +40,9 @@ _HISLIP_ADDRESS = re.compile(
     r"TCPIP::(?:[^:@\s]*@)?(?:\[[^]\s]+\]|[^:\s]+)::(?P<sub_address>hislip[^:,\s]*)(?:,(?P<port>\d+))?(?:::INSTR)?",
     re.IGNORECASE,
 )
+_RAW_ADDRESS = re.compile(r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(\d+)::SOCKET", re.IGNORECASE)
+# The validator has checks of them
+_CHECKED_FUNCTIONS = {HISLIP, SECURITY}
 
 registry = Registry()
 
@@ -55,6 +58,11 @@ class Document:
         steps = "/".join(f"{{{NAMESPACE}}}{step}" for step in path.split("/"))
         texts = [(element.text or "").strip() for element in self.root.iterfind(steps)]
         return [text for text in texts if text]
+
+    @property
+    def addresses(self) -> str:
+        """The VISA addresses, one per line."""
+        return "\n".join(self.texts("Interface/InstrumentAddressString"))
 
     @property
     def functions(self) -> dict[str, etree._Element]:
@@ -183,6 +191,13 @@ async def _extended_functions(device: Device) -> None:
             raise Failed(f"{name} has the version {version!r}")
 
 
+@registry.rule("10.2.5-other", "The extended functions that the validator does not know also work")
+async def _other_functions(device: Device) -> None:
+    others = sorted((await load_document(device)).functions.keys() - _CHECKED_FUNCTIONS)
+    if others:
+        raise ByHand(f"The validator has no checks of {', '.join(others)}")
+
+
 @registry.rule("23.7", "The document does not list LXI API as an extended function")
 async def _no_lxi_api(device: Device) -> None:
     if "LXI API" in (await load_document(device)).functions:
@@ -192,15 +207,14 @@ async def _no_lxi_api(device: Device) -> None:
 @registry.rule("20.9.1", "The document contains a HiSLIP address")
 async def _hislip_address(device: Device) -> None:
     document = await _load_document_with_hislip(device)
-    if not find_hislip_ports("\n".join(document.texts("Interface/InstrumentAddressString"))):
+    if not find_hislip_ports(document.addresses):
         raise Failed("No InstrumentAddressString has the form TCPIP::<host>::hislip0::INSTR")
 
 
 @registry.rule("20.9.2", "The document contains the HiSLIP port if it is not the usual one")
 async def _hislip_port(device: Device) -> None:
     document = await _load_document_with_hislip(device)
-    addresses = "\n".join(document.texts("Interface/InstrumentAddressString"))
-    unusual = find_hislip_ports(addresses) - {_HISLIP_PORT}
+    unusual = find_hislip_ports(document.addresses) - {_HISLIP_PORT}
     element = document.functions[HISLIP].findtext(f"{{{NAMESPACE}}}Port", "").strip()
     if unusual and element not in map(str, unusual):
         raise Failed(f"{HISLIP} uses port {unusual.pop()}, but its Port element is {element!r}")
@@ -209,7 +223,7 @@ async def _hislip_port(device: Device) -> None:
 async def _load_document_with_hislip(device: Device) -> Document:
     document = await load_document(device)
     if HISLIP not in document.functions:
-        raise Skipped(f"The device does not declare {HISLIP}")
+        raise Unsupported(Feature.HISLIP, f"The device does not declare {HISLIP}")
     return document
 
 
@@ -224,6 +238,11 @@ def find_hislip_addresses(text: str) -> list[tuple[str, int]]:
 def find_hislip_ports(text: str) -> set[int]:
     """Return the ports of all HiSLIP addresses in a text."""
     return {port for _, port in find_hislip_addresses(text)}
+
+
+def find_raw_ports(text: str) -> list[int]:
+    """Return the ports of all raw SCPI addresses in a text."""
+    return [int(port) for port in _RAW_ADDRESS.findall(text)]
 
 
 async def _get(device: Device, path: str) -> Answer:

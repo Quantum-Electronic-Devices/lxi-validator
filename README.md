@@ -10,6 +10,7 @@ each fault. It does not replace the official conformance test.
 - HTTPS server
 - Welcome page
 - Identification document
+- Raw SCPI port
 - HiSLIP: both modes, status byte, service request, device clear, locking, encryption, login
 
 ## Setup
@@ -29,6 +30,11 @@ device breaks a rule. A recommendation that it does not follow is only a warning
 `--name-conflicts SECONDS` also checks what the device does if another one has its names. The device
 then gets new names and keeps them, so this is off by default. Restart the device during this time if
 it only looks for conflicts when it starts.
+
+Optional features are checked if the device claims to have them, and have to work then. Otherwise
+they are skipped. To require some of them, name them with `--require` or in an environment variable:
+
+    docker run --rm --network host --env LXI_VALIDATOR_REQUIRE=hislip,hislip-encryption ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.
