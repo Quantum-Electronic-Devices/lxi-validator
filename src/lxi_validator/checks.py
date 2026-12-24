@@ -110,6 +110,7 @@ async def run(
     device: Device,
     known_faults: Iterable[str] = (),
     required_features: Collection[Feature] = (),
+    skipped: Collection[str] = (),
 ) -> list[Result]:
     """Run the checks one after the other, because some devices accept only a few connections.
 
@@ -117,10 +118,15 @@ async def run(
     as failed, so that the list of known faults stays up to date.
 
     A check of a required feature fails if the device does not have the feature.
+
+    The skipped checks do not run at all.
     """
     known = set(known_faults)
     return [
-        await _run_check(check, device, check.id in known, required_features) for check in checks
+        Result(check, Status.SKIPPED, "The user has turned this off")
+        if check.id in skipped
+        else await _run_check(check, device, check.id in known, required_features)
+        for check in checks
     ]
 
 

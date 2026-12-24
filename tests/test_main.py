@@ -30,6 +30,16 @@ def test_exit_codes(fake: FakeDevice, tmp_path: Path, capsys: pytest.CaptureFixt
     assert "known fault  23.10.4.4" in capsys.readouterr().out
 
 
+def test_skipped_check(fake: FakeDevice, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.replace("GET /lxi", '<img src="logo.png" alt="LXI">', "")
+    assert main(_arguments(fake)) == 1
+    assert "failed       9.9 " in capsys.readouterr().out
+    assert main([*_arguments(fake), "--skip", "9.9, 9.3"]) == 0
+    output = capsys.readouterr().out
+    assert "skipped      9.9 " in output
+    assert "skipped      9.3 " in output
+
+
 def test_unknown_number(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     known_faults = tmp_path / "known-faults.txt"
     known_faults.write_text("99.9\n")
@@ -37,6 +47,9 @@ def test_unknown_number(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
         main(["127.0.0.1", "--known-faults", str(known_faults)])
     assert info.value.code == 2
     assert "99.9" in capsys.readouterr().err
+    with pytest.raises(SystemExit):
+        main(["127.0.0.1", "--skip", "9.9,99.8"])
+    assert "99.8" in capsys.readouterr().err
 
 
 def test_junit(fake: FakeDevice, tmp_path: Path) -> None:

@@ -59,6 +59,9 @@ with `TLS_` are for TLS 1.3, and need Python 3.15, which the container has.
 `--required-ciphers LIST` sets which ones it has to accept. The type of the certificate matters:
 `ECDHE-RSA-...` needs an RSA key, and `ECDHE-ECDSA-...` one with an elliptic curve.
 
+`--skip NUMBERS` leaves out checks, for example `--skip 9.9` for a device that does not have the LXI logo
+yet. Several numbers are separated by commas.
+
 For CI, `--junit FILE` also writes the results in the JUnit format. `--known-faults FILE` names a text
 file with the checks that the device does not pass yet, one number per line, with comments after `#`.
 They don't count as failed until the device passes them. Then the line has to be removed.

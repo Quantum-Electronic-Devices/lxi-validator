@@ -116,6 +116,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
         help="a text file with the checks that the device does not pass yet, one number per line",
     )
     parser.add_argument(
+        "--skip",
+        default="",
+        metavar="NUMBERS",
+        help="the checks to leave out, separated by commas, for example 9.9 for a device that does "
+        "not have the LXI logo yet",
+    )
+    parser.add_argument(
         "--require",
         metavar="FEATURES",
         default=os.environ.get(_REQUIRE_VARIABLE, ""),
@@ -135,9 +142,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
             known_faults = _read_known_faults(options.known_faults)
         except (OSError, UnicodeDecodeError) as error:
             parser.error(f"can't read the known faults: {error}")
-        unknown = known_faults - {check.id for check in CHECKS}
-        if unknown:
-            parser.error(f"there are no checks with the numbers {', '.join(sorted(unknown))}")
+    skipped = {number.strip() for number in options.skip.split(",")} - {""}
+    if unknown := (known_faults | skipped) - {check.id for check in CHECKS}:
+        parser.error(f"there are no checks with the numbers {', '.join(sorted(unknown))}")
     device = Device(
         options.host,
         https_port=options.https_port,
@@ -150,7 +157,9 @@ def main(arguments: Sequence[str] | None = None) -> int:
         ciphers=options.ciphers or WEAK_CIPHERS,
         required_ciphers=options.required_ciphers,
     )
-    results = asyncio.run(run(CHECKS, device, known_faults, {Feature(name) for name in required}))
+    results = asyncio.run(
+        run(CHECKS, device, known_faults, {Feature(name) for name in required}, skipped)
+    )
     print(format_text(results))
     if options.junit is not None:
         write_junit(results, options.junit)
