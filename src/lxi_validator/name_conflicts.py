@@ -17,7 +17,7 @@ _POLL_SECONDS = 2.0
 _LONG_NAME_BYTES = 50
 _NUMBER = re.compile(r"\W*\d+\W*$")
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("10.3.1.1", "If the hostname is taken, the device appends a number to it")

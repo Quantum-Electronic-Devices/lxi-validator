@@ -3,6 +3,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from socketserver import BaseRequestHandler, ThreadingTCPServer
+from typing import override
 
 import pytest
 from conftest import FakeDevice
@@ -34,6 +35,7 @@ class _EventHandler(BaseRequestHandler):
     server: _EventServer
     request: socket.socket
 
+    @override
     def handle(self) -> None:
         self.server.count += 1
         if self.server.count <= self.server.limit:

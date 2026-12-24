@@ -4,6 +4,7 @@ import threading
 import time
 from collections.abc import Iterator
 from socketserver import BaseRequestHandler, StreamRequestHandler, TCPServer, UDPServer
+from typing import override
 
 import pytest
 from conftest import ENTRIES, FakeDevice, FakeService
@@ -46,6 +47,7 @@ class FakeVxi11:
         fake = self
 
         class Handler(BaseRequestHandler):
+            @override
             def handle(self) -> None:
                 call, sock = self.request
                 kind, version, program, _, procedure = struct.unpack_from("!5I", call, 4)
@@ -67,6 +69,7 @@ class FakeVxi11:
         fake = self
 
         class Handler(StreamRequestHandler):
+            @override
             def handle(self) -> None:
                 position = 0
                 while header := self.rfile.read(4):

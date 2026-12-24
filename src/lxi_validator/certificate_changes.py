@@ -35,7 +35,7 @@ _LITERAL = """<LXILiterals xmlns="http://lxistandard.org/schemas/LXILiterals/1.0
 _XML = "application/xml"
 _CMS = "application/cms"
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("23.10.16", "The device creates requests for certificates")

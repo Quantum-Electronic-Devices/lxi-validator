@@ -6,7 +6,7 @@ from .checks import Failed, Registry
 from .device import Device
 from .features import find_scpi_raw
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("10.4.3.10-idn", "The raw SCPI port answers to *IDN?")

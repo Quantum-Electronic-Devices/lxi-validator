@@ -7,7 +7,7 @@ from base64 import b64encode
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import BaseRequestHandler, UDPServer
-from typing import NamedTuple
+from typing import NamedTuple, override
 
 import pytest
 import trustme
@@ -210,12 +210,14 @@ class FakeDevice:
         fake = self
 
         class Handler(BaseRequestHandler):
+            @override
             def handle(self) -> None:
                 packet, sock = self.request
                 if packet[2] & 0x80:
                     # Not a question, but the announcement of another device
-                    for service in fake.services.values() if fake.new_names else ():
-                        service.name, service.hostname = fake.new_names
+                    if fake.new_names:
+                        for service in fake.services.values():
+                            service.name, service.hostname = fake.new_names
                     return
                 name, type = packet[12:-4], struct.unpack("!2H", packet[-4:])[0]
                 found = (service.answer(name, type) for service in fake.services.values())
@@ -241,12 +243,14 @@ class FakeDevice:
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
+            @override
             def setup(self) -> None:
                 if encrypted:
                     # In the thread of the connection, because a client may refuse the handshake
                     self.request = fake.context.wrap_socket(self.request, server_side=True)
                 super().setup()
 
+            @override
             def handle(self) -> None:
                 self.protocol_version = fake.protocol
                 super().handle()
@@ -289,10 +293,12 @@ class FakeDevice:
 
             do_GET = do_POST = do_PUT = do_DELETE = _reply
 
+            @override
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
         class Server(ThreadingHTTPServer):
+            @override
             def handle_error(self, request: object, client_address: object) -> None:
                 pass
 

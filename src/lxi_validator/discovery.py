@@ -32,7 +32,7 @@ _OTHER_KEYS = {"txtvers", "address", "visaaddress"}
 _VENDOR_KEY = re.compile(r"[^.]+(\.[a-z0-9-]+)+\.[a-z0-9-]+", re.IGNORECASE)
 _MAX_TXT_BYTES = 512
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 async def _load_services(device: Device, *types: str) -> list[Service]:

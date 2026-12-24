@@ -32,7 +32,7 @@ _KEY = "lxi-validator"
 # The code of Error for a refused login, and of FatalError for a missing encryption
 _SECURITY_ERROR = 5
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 async def _connect(

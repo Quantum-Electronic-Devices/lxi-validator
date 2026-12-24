@@ -29,7 +29,7 @@ _ADDRESS = re.compile(r"[0-9a-f:]*:[0-9a-f:.]*", re.IGNORECASE)
 # This computer has no IPv6, or no way to the network of the device
 _NO_IPV6 = {errno.EAFNOSUPPORT, errno.EADDRNOTAVAIL, errno.ENETUNREACH}
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 def _parse(text: str) -> ipaddress.IPv6Address | None:
@@ -160,15 +160,16 @@ async def _control(device: Device) -> None:
         pass
     if not ports:
         raise ByHand("Check that the device can be controlled over IPv6 with its own protocol")
+    faults = []
     for port in ports:
         try:
             _, writer = await _connect(device, port)
         except Failed as error:
-            fault = error
+            faults.append(error)
         else:
             writer.close()
             return
-    raise fault
+    raise faults[-1]
 
 
 @registry.rule("21.1.7", "HiSLIP is available over IPv6")

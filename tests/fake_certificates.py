@@ -60,8 +60,8 @@ class FakeCertificates:
                 return DONE
             case "GET", ["certificates", guid, "enabled"] if guid in self.items:
                 value = str(guid not in self.disabled).lower()
-                body = f'<LXILiterals xmlns="{SCHEMAS}/LXILiterals/1.0" value="{value}"/>'
-                return 200, XML, body, ()
+                literals = f'<LXILiterals xmlns="{SCHEMAS}/LXILiterals/1.0" value="{value}"/>'
+                return 200, XML, literals, ()
             case "PUT", ["certificates", guid, "enabled"] if guid in self.items:
                 if len(self.items.keys() - {"first"}) < 2:
                     # The device needs another certificate that is turned on

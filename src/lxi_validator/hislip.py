@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from enum import IntEnum
 from functools import partial
+from typing import override
 
 from .checks import Failed, Skipped
 from .device import insecure_context
@@ -84,6 +85,7 @@ class Message:
             self.payload
         )
 
+    @override
     def __str__(self) -> str:
         try:
             return MessageType(self.type).name

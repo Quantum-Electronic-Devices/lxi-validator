@@ -14,6 +14,7 @@ dependencies = ["html5lib~=1.1", "cryptography>=46", "httpx[http2]~=0.28", "lxml
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Programming Language :: Python :: 3",
+    "Typing :: Typed",
 ]
 
 [project.scripts]
@@ -29,15 +30,21 @@ lint = ["lxml-stubs", "mypy~=2.4", "pre-commit~=4.0", "ruff~=0.14", "types-html5
 test = ["pytest~=9.0", "trustme~=1.2"]
 
 [tool.setuptools.package-data]
-lxi_validator = ["schemas/*.xsd"]
+lxi_validator = ["py.typed", "schemas/*.xsd"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
 [tool.mypy]
-files = ["src"]
+files = ["src", "tests"]
 python_version = "3.12"
 strict = true
+disallow_any_decorated = true
+disallow_any_explicit = true
+disallow_any_unimported = true
+warn_unreachable = true
+# Methods that replace one of a base class need @override, so that a renamed one is noticed
+enable_error_code = ["explicit-override", "ignore-without-code", "possibly-undefined", "redundant-expr", "truthy-bool"]
 
 [tool.ruff]
 line-length = 100
