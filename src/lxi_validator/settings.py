@@ -30,10 +30,14 @@ _LAN = re.compile(r"\b(lan|network|ip)\b", re.IGNORECASE)
 registry = Registry()
 
 
-async def _find_page(device: Device, preferred_link: re.Pattern[str] = _LAN) -> str:
-    """Return the address of the page that the welcome page names as the LAN configuration."""
+async def _find_page(
+    device: Device,
+    preferred_link: re.Pattern[str] = _LAN,
+    possible_link: re.Pattern[str] = SETTINGS,
+) -> str:
+    """Return the address of the page that the welcome page names as this configuration."""
     page = await load_page(device)
-    links = [link for link in page.links if SETTINGS.search(" ".join(link))]
+    links = [link for link in page.links if possible_link.search(" ".join(link))]
     # The sort is stable, so the first one of the same kind stays the first
     for pattern in (_LAN, preferred_link):
         links.sort(key=lambda link: pattern.search(" ".join(link)) is None)
@@ -45,7 +49,7 @@ async def _find_page(device: Device, preferred_link: re.Pattern[str] = _LAN) -> 
         url = device.localize(urljoin(page.url, target), own_names)
         if url is not None and url.partition("#")[0] != page.url.partition("#")[0]:
             return url
-    raise Skipped("No link on the welcome page names the LAN configuration")
+    raise Skipped("No link on the welcome page names this configuration")
 
 
 async def _get(device: Device, url: str) -> Answer:
@@ -97,14 +101,17 @@ async def _settings(device: Device) -> None:
 
 
 async def check_fields(
-    device: Device, fields: dict[str, str], preferred_link: re.Pattern[str] = _LAN
+    device: Device,
+    fields: dict[str, str],
+    preferred_link: re.Pattern[str] = _LAN,
+    possible_link: re.Pattern[str] = SETTINGS,
 ) -> None:
-    """Look for settings on the LAN configuration, and log in if this is needed.
+    """Look for settings on the page with such a link, and log in if this is needed.
 
     The keys of the fields say what the settings are, and the values are regular expressions for how
     a page can name them.
     """
-    url = await _find_page(device, preferred_link)
+    url = await _find_page(device, preferred_link, possible_link)
     answer = await _get(device, url)
     if answer.has_basic_login:
         if not device.password:

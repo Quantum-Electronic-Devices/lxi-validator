@@ -21,6 +21,7 @@ from . import (
     scpi_raw,
     security,
     settings,
+    sync,
     vxi11,
     web,
 )
@@ -50,6 +51,7 @@ CHECKS = [
     *hislip_checks.registry.checks,
     *vxi11.registry.checks,
     *ping.registry.checks,
+    *sync.registry.checks,
     *ipv6.registry.checks,
     *scpi_raw.registry.checks,
     # Late, because they write to the device

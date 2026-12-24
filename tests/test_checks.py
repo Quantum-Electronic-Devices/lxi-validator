@@ -6,7 +6,7 @@ import warnings
 import pytest
 from conftest import FakeDevice, Reply
 
-from lxi_validator import api_changes, certificate_changes, ipv6, ping
+from lxi_validator import api_changes, certificate_changes, ipv6, ping, sync
 from lxi_validator.checks import Status
 from lxi_validator.security import registry as security_checks
 
@@ -50,6 +50,8 @@ def test_good_device(fake: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
         # The device does not declare LXI IPv6
         **{check.id: Status.SKIPPED for check in ipv6.registry.checks},
         "21.5.1": Status.SKIPPED,
+        # It declares no function that synchronizes devices
+        **{check.id: Status.SKIPPED for check in sync.registry.checks},
     }
 
 

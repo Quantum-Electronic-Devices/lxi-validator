@@ -43,12 +43,16 @@ class Skipped(Outcome):
 class Feature(StrEnum):
     """What a device can have, but does not need."""
 
+    CLOCK_SYNCHRONIZATION = "clock-synchronization"
+    EVENT_MESSAGING = "event-messaging"
     HISLIP = "hislip"
     HISLIP_ENCRYPTION = "hislip-encryption"
     HISLIP_OVERLAPPED = "hislip-overlapped"
     LXI_API = "lxi-api"
     SCPI_RAW = "scpi-raw"
     SECURITY = "security"
+    TIMESTAMPED_DATA = "timestamped-data"
+    TRIGGER_BUS = "trigger-bus"
     VXI_11 = "vxi-11"
     IPV6 = "ipv6"
 
