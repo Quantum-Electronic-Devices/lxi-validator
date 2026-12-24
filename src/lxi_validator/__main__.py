@@ -10,6 +10,7 @@ from . import (
     discovery,
     hislip_checks,
     identification,
+    ipv6,
     name_conflicts,
     scpi_raw,
     settings,
@@ -31,6 +32,7 @@ CHECKS = [
     *settings.registry.checks,
     *hislip_checks.registry.checks,
     *vxi11.registry.checks,
+    *ipv6.registry.checks,
     *scpi_raw.registry.checks,
     # The last ones, because they give the device other names
     *name_conflicts.registry.checks,

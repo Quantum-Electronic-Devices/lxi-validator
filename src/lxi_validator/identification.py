@@ -23,6 +23,7 @@ _SCHEMA_PATH = "/lxi/schemas/InstrumentIdentification/2.0"
 _OLD_SCHEMA_PATH = "/InstrumentIdentification/2.0"
 
 HISLIP = "LXI HiSLIP"
+IPV6 = "LXI IPv6"
 SECURITY = "LXI Security"
 VXI_11 = "LXI VXI-11 Discovery and Identification"
 _HISLIP_PORT = 4880
@@ -31,7 +32,7 @@ _EXTENDED_FUNCTIONS = {
     "LXI Event Log",
     "LXI Event Messaging",
     HISLIP,
-    "LXI IPv6",
+    IPV6,
     "LXI Security",
     "LXI Timestamped Data",
     VXI_11,
@@ -46,7 +47,7 @@ _VXI_11_ADDRESS = re.compile(
 )
 _RAW_ADDRESS = re.compile(r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(\d+)::SOCKET", re.IGNORECASE)
 # The validator has checks of them
-_CHECKED_FUNCTIONS = {HISLIP, SECURITY, VXI_11}
+_CHECKED_FUNCTIONS = {HISLIP, IPV6, SECURITY, VXI_11}
 
 registry = Registry()
 

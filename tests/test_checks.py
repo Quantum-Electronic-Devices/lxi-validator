@@ -5,6 +5,7 @@ import warnings
 import pytest
 from conftest import FakeDevice, Reply
 
+from lxi_validator import ipv6
 from lxi_validator.checks import Status
 
 PAGE = "GET /lxi"
@@ -33,6 +34,8 @@ def test_good_device(fake: FakeDevice) -> None:
         "10.4.2.3": Status.SKIPPED,
         "9.3": Status.BY_HAND,
         "9.9": Status.BY_HAND,
+        # The device does not declare LXI IPv6
+        **{check.id: Status.SKIPPED for check in ipv6.registry.checks},
     }
 
 
