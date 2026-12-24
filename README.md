@@ -1,3 +1,8 @@
+[![Tests](https://img.shields.io/github/actions/workflow/status/Quantum-Electronic-Devices/lxi-validator/tests.yml?branch=master&label=tests&logo=github)](../../actions/workflows/tests.yml)
+[![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-000000.svg)](https://github.com/astral-sh/ruff)
+[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](LICENSE)
+[![Docker](https://img.shields.io/badge/docker-%230db7ed.svg?style=flat&logo=docker&logoColor=white)](../../pkgs/container/lxi-validator)
+
 # lxi-validator
 
 Checks over the network whether a device follows the
