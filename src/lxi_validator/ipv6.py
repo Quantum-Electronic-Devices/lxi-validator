@@ -180,17 +180,23 @@ async def _hislip(device: Device) -> None:
     writer.close()
 
 
-async def _connect(
-    device: Device, port: int, *, encrypted: bool = False
-) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+async def find_hosts(device: Device) -> list[str]:
+    """Return an IPv6 address of the device, with each network interface if it needs one."""
     addresses = await _find_addresses(device)
     if not addresses:
         raise Failed("The identification document has no IPv6 address")
     address = addresses[0]
-    hosts = [str(address)]
     if address.is_link_local:
         # Such an address exists in every network, so it needs the name of the right one
-        hosts = [f"{address}%{name}" for _, name in socket.if_nameindex()]
+        return [f"{address}%{name}" for _, name in socket.if_nameindex()]
+    return [str(address)]
+
+
+async def _connect(
+    device: Device, port: int, *, encrypted: bool = False
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+    hosts = await find_hosts(device)
+    address = hosts[0].partition("%")[0]
     errors = []
     for host in hosts:
         try:
