@@ -85,15 +85,15 @@ class Document:
 async def load_document(device: Device) -> Document:
     """Return the document for a check that builds on it, or skip that check."""
     try:
-        return Document(_parse((await _get(device, _PATH)).body))
+        return Document(parse_xml((await _get(device, _PATH)).body))
     except Failed as error:
         raise Skipped("There is no readable identification document") from error
 
 
 @registry.rule("23.10.7", "The identification document is available and valid")
 async def _document(device: Device) -> None:
-    root = _parse((await _get(device, _PATH)).body)
-    _validate(root, "InstrumentIdentification-2.0.xsd")
+    root = parse_xml((await _get(device, _PATH)).body)
+    validate_xml(root, "InstrumentIdentification-2.0.xsd")
 
 
 @registry.rule("23.10.7.1", "The identification document has the content type text/xml")
@@ -114,17 +114,17 @@ async def _schema_location(device: Device) -> None:
     url = device.localize(location, document.own_names)
     if url is None:
         raise Failed(f"{location} is not an absolute address of this device")
-    _check_schema(await _get_url(device, url))
+    check_schema(await get_url(device, url))
 
 
 @registry.rule("23.10.7-old-path", "The schema is also available where older clients look for it")
 async def _old_schema_path(device: Device) -> None:
-    _check_schema(await _get(device, _OLD_SCHEMA_PATH))
+    check_schema(await _get(device, _OLD_SCHEMA_PATH))
 
 
 @registry.rule("23.10.6.3", "The schema is available below /lxi/schemas")
 async def _schema_path(device: Device) -> None:
-    _check_schema(await _get(device, _SCHEMA_PATH))
+    check_schema(await _get(device, _SCHEMA_PATH))
 
 
 @registry.rule("23.10.1", "A device with HTTP offers the identification document there as well")
@@ -137,7 +137,7 @@ async def _without_encryption(device: Device) -> None:
         raise Skipped(f"The device does not use HTTP: {error}") from error
     if answer.status != 200:
         raise Failed(f"{url} answers with the status {answer.status}")
-    _parse(answer.body)
+    parse_xml(answer.body)
 
 
 @registry.rule("23.10.4.3", "A method that is not allowed gets the status 405")
@@ -154,15 +154,20 @@ async def _problem_details(device: Device) -> None:
     answer = await _post(device)
     if not 400 <= answer.status < 500:
         raise Skipped(f"POST {_PATH} is not an error for this device")
+    check_problem(answer)
+
+
+def check_problem(answer: Answer) -> None:
+    """Raise Failed if an error does not come with an LXIProblemDetails document."""
     if answer.content_type != "application/xml":
         raise Failed(
             f"The error {answer.status} has the content type {answer.content_type or 'missing'} "
             "instead of application/xml"
         )
-    root = _parse(answer.body)
+    root = parse_xml(answer.body)
     if root.tag != f"{{{_PROBLEM_NAMESPACE}}}LXIProblemDetails":
         raise Failed(f"The error {answer.status} contains the element {root.tag}")
-    _validate(root, "LXIProblemDetails-1.0.xsd")
+    validate_xml(root, "LXIProblemDetails-1.0.xsd")
 
 
 @registry.rule("23.11.1.1-1", "The document describes at least one LXI network interface")
@@ -255,10 +260,10 @@ def find_raw_ports(text: str) -> list[int]:
 
 
 async def _get(device: Device, path: str) -> Answer:
-    return await _get_url(device, device.url(path))
+    return await get_url(device, device.url(path))
 
 
-async def _get_url(device: Device, url: str) -> Answer:
+async def get_url(device: Device, url: str) -> Answer:
     try:
         answer = await device.get(url)
     except NoAnswer as error:
@@ -275,7 +280,7 @@ async def _post(device: Device) -> Answer:
         raise Failed(str(error)) from error
 
 
-def _parse(body: bytes) -> etree._Element:
+def parse_xml(body: bytes) -> etree._Element:
     # The document comes from outside, so it must not make the parser load anything else
     parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
     try:
@@ -284,13 +289,13 @@ def _parse(body: bytes) -> etree._Element:
         raise Failed(f"This is not XML: {error}") from error
 
 
-def _check_schema(answer: Answer) -> None:
-    root = _parse(answer.body)
-    if root.tag != f"{{{_XS}}}schema" or root.get("targetNamespace") != NAMESPACE:
-        raise Failed(f"{answer.url} is not the schema for {NAMESPACE}")
+def check_schema(answer: Answer, namespace: str = NAMESPACE) -> None:
+    root = parse_xml(answer.body)
+    if root.tag != f"{{{_XS}}}schema" or root.get("targetNamespace") != namespace:
+        raise Failed(f"{answer.url} is not the schema for {namespace}")
 
 
-def _validate(root: etree._Element, schema_name: str) -> None:
+def validate_xml(root: etree._Element, schema_name: str) -> None:
     schema = _load_schema(schema_name)
     if not schema.validate(root):
         raise Failed("\n".join(f"Line {error.line}: {error.message}" for error in schema.error_log))  # type: ignore[attr-defined]

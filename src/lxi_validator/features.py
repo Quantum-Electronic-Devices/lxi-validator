@@ -21,7 +21,7 @@ _DEFAULT_HISLIP_ADDRESS = ("hislip0", 4880)
 
 async def find_hislip(device: Device) -> tuple[str, int]:
     """Return the sub-address and the port of HiSLIP, if the device claims to have it."""
-    document = await _find_document(device)
+    document = await find_document(device)
     addresses = find_hislip_addresses(document.addresses) if document else []
     if addresses:
         return addresses[0]
@@ -36,7 +36,7 @@ async def find_hislip(device: Device) -> tuple[str, int]:
 
 async def find_vxi_11(device: Device) -> str:
     """Return the name for VXI-11, such as inst0, if the device claims to have it."""
-    document = await _find_document(device)
+    document = await find_document(device)
     if document and (names := find_vxi_11_names(document.addresses)):
         return names[0]
     is_announced = any(service.type == "_vxi-11._tcp" for service in await device.services())
@@ -47,7 +47,7 @@ async def find_vxi_11(device: Device) -> str:
 
 async def find_scpi_raw(device: Device) -> int:
     """Return the raw SCPI port, if the device claims to have one."""
-    document = await _find_document(device)
+    document = await find_document(device)
     if document and (ports := find_raw_ports(document.addresses)):
         return ports[0]
     for service in await device.services():
@@ -62,7 +62,7 @@ async def require_function(device: Device, feature: Feature, name: str) -> None:
         raise Unsupported(feature, f"The device does not declare {name}")
 
 
-async def _find_document(device: Device) -> Document | None:
+async def find_document(device: Device) -> Document | None:
     try:
         return await load_document(device)
     except Skipped:

@@ -38,6 +38,15 @@ DOCUMENT = f"""<?xml version="1.0" encoding="UTF-8"?>
 <Function FunctionName="LXI HiSLIP" Version="1.4"><Port>HISLIP</Port></Function>
 </LXIExtendedFunctions>
 </LXIDevice>"""
+COMMON = """<LXICommonConfiguration HSMPresent="false"
+ xmlns="http://lxistandard.org/schemas/LXICommonConfiguration/1.0">
+<Interface name="LXI" LXIConformant="1.6"><Network><IPv4/></Network><HTTPS/></Interface>
+<!-- Users -->
+</LXICommonConfiguration>"""
+USERS = '<ClientAuthentication><ClientCredential user="admin"/></ClientAuthentication>'
+DEVICE_SPECIFIC = """<LXIDeviceSpecificConfiguration name="LXI"
+ xmlns="http://lxistandard.org/schemas/LXIDeviceSpecificConfiguration/1.0">
+<IPv4Device address="192.168.1.2"/></LXIDeviceSpecificConfiguration>"""
 ENTRIES = (
     b"txtvers=1",
     b"Manufacturer=Example Maker",
@@ -124,11 +133,27 @@ class FakeDevice:
             "GET /InstrumentIdentification/2.0": Reply(200, "text/xml", SCHEMA),
             "POST /lxi/identification": Reply(405, "application/xml", PROBLEM),
         }
+        for path, schema, document, protected in (
+            ("common", "LXICommonConfiguration", COMMON, COMMON.replace("<!-- Users -->", USERS)),
+            ("device-specific", "LXIDeviceSpecificConfiguration", DEVICE_SPECIFIC, DEVICE_SPECIFIC),
+        ):
+            self.replies |= {
+                f"GET /lxi/{path}-configuration": Reply(200, "application/xml", document),
+                f"GET /lxi/api/{path}-configuration": Reply(200, "application/xml", protected),
+                f"GET /lxi/schemas/{schema}/1.0": Reply(
+                    200, "text/xml", SCHEMA.replace("InstrumentIdentification/2.0", f"{schema}/1.0")
+                ),
+            }
+        self.refusal = Reply(401, "application/xml", PROBLEM)
+        """The answer without a login."""
+        self.http_refusal = Reply(403, "application/xml", PROBLEM)
+        """The answer of the LXI API without encryption."""
+        self.realm = "LXI-API"
         self.protocol = "HTTP/1.1"
         self.new_names: tuple[bytes, bytes] | None = None
         """The service name and the hostname to use after another device has taken the old ones."""
         self.logins = {("admin", "secret")}
-        """The users and passwords for the settings. Everyone can see them if this is empty."""
+        """Who can see the settings and use the LXI API. Everyone can if this is empty."""
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         trustme.CA().issue_cert("example.local").configure_cert(self.context)
         self.https = self._start(encrypted=True)
@@ -211,29 +236,34 @@ class FakeDevice:
                 super().handle()
 
             def _reply(self) -> None:
-                if self.path == "/settings" and fake.logins and not self._is_logged_in():
-                    self.send_response(401)
-                    self.send_header("WWW-Authenticate", 'Basic realm="Settings"')
-                    self.send_header("Content-Length", "0")
-                    self.end_headers()
-                    return
                 missing = Reply(404, "text/plain", "Not found")
                 reply = fake.replies.get(f"{self.command} {self.path}", missing)
+                is_api = self.path.startswith("/lxi/api/")
+                if is_api and not encrypted:
+                    reply = fake.http_refusal
+                elif (is_api or self.path == "/settings") and not self._is_logged_in():
+                    reply = fake.refusal
                 body = reply.body.encode() if isinstance(reply.body, str) else reply.body
                 body = body.replace(b"PORT", str(fake.https.server_port).encode())
                 self.send_response(reply.status)
+                if reply.status == 401:
+                    self.send_header(
+                        "WWW-Authenticate", f'Digest nonce="1", Basic realm="{fake.realm}"'
+                    )
                 self.send_header("Content-Type", reply.content_type)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
                 self.wfile.write(body)
 
             def _is_logged_in(self) -> bool:
+                if not fake.logins:
+                    return True
                 sent = self.headers.get("Authorization", "").removeprefix("Basic ")
                 return sent in {
                     b64encode(":".join(login).encode()).decode() for login in fake.logins
                 }
 
-            do_GET = do_POST = _reply
+            do_GET = do_POST = do_PUT = _reply
 
             def log_message(self, format: str, *args: object) -> None:
                 pass

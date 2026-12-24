@@ -4,7 +4,7 @@ import asyncio
 import re
 import socket
 import ssl
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 import httpx
@@ -44,6 +44,8 @@ class Answer:
     body: bytes
     has_basic_login: bool = False
     """Whether the browser should ask for a user and a password (RFC 7617)."""
+    realm: str | None = None
+    """What the user and the password are for, if the device wants them."""
 
 
 class Device:
@@ -113,7 +115,13 @@ class Device:
         return answer
 
     async def request(
-        self, method: str, url: str, *, http2: bool = False, login: tuple[str, str] | None = None
+        self,
+        method: str,
+        url: str,
+        *,
+        http2: bool = False,
+        login: tuple[str, str] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> Answer:
         """Send a request, with a user and a password if they are given. Raises NoAnswer."""
         try:
@@ -127,6 +135,7 @@ class Device:
                     # The device is on the local network, so a proxy would not find it
                     trust_env=False,
                     auth=login,
+                    headers=headers,
                 ) as client,
                 client.stream(method, url) as response,
             ):
@@ -137,6 +146,9 @@ class Device:
                         raise NoAnswer(f"The answer of {url} is too long")
         except (httpx.HTTPError, httpx.InvalidURL) as error:
             raise NoAnswer(f"{method} {url}: {str(error) or type(error).__name__}") from error
+        challenge = response.headers.get("www-authenticate", "")
+        # There can be several challenges, and each can have other parameters before the realm
+        basic = re.search(r'\bbasic\b(?:.*?\brealm="([^"]*)")?', challenge, re.IGNORECASE)
         return Answer(
             url=str(response.url),
             status=response.status_code,
@@ -144,9 +156,8 @@ class Device:
             content_type=response.headers.get("content-type", "").partition(";")[0].strip().lower(),
             charset=response.charset_encoding,
             body=body,
-            has_basic_login=response.status_code == 401
-            and re.search(r"\bbasic\b", response.headers.get("www-authenticate", ""), re.IGNORECASE)
-            is not None,
+            has_basic_login=response.status_code == 401 and basic is not None,
+            realm=basic and basic[1],
         )
 
     def localize(self, url: str, own_names: Collection[str]) -> str | None:

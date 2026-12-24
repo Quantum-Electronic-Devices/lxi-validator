@@ -46,6 +46,7 @@ class Feature(StrEnum):
     HISLIP = "hislip"
     HISLIP_ENCRYPTION = "hislip-encryption"
     HISLIP_OVERLAPPED = "hislip-overlapped"
+    LXI_API = "lxi-api"
     SCPI_RAW = "scpi-raw"
     SECURITY = "security"
     VXI_11 = "vxi-11"
