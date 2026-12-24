@@ -24,6 +24,7 @@ _OLD_SCHEMA_PATH = "/InstrumentIdentification/2.0"
 
 HISLIP = "LXI HiSLIP"
 SECURITY = "LXI Security"
+VXI_11 = "LXI VXI-11 Discovery and Identification"
 _HISLIP_PORT = 4880
 _EXTENDED_FUNCTIONS = {
     "LXI Clock Synchronization",
@@ -33,16 +34,19 @@ _EXTENDED_FUNCTIONS = {
     "LXI IPv6",
     "LXI Security",
     "LXI Timestamped Data",
-    "LXI VXI-11 Discovery and Identification",
+    VXI_11,
     "LXI Wired Trigger Bus",
 }
 _HISLIP_ADDRESS = re.compile(
     r"TCPIP::(?:[^:@\s]*@)?(?:\[[^]\s]+\]|[^:\s]+)::(?P<sub_address>hislip[^:,\s]*)(?:,(?P<port>\d+))?(?:::INSTR)?",
     re.IGNORECASE,
 )
+_VXI_11_ADDRESS = re.compile(
+    r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(inst\d+)(?:::INSTR)?(?![\w:,])", re.IGNORECASE
+)
 _RAW_ADDRESS = re.compile(r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(\d+)::SOCKET", re.IGNORECASE)
 # The validator has checks of them
-_CHECKED_FUNCTIONS = {HISLIP, SECURITY}
+_CHECKED_FUNCTIONS = {HISLIP, SECURITY, VXI_11}
 
 registry = Registry()
 
@@ -238,6 +242,11 @@ def find_hislip_addresses(text: str) -> list[tuple[str, int]]:
 def find_hislip_ports(text: str) -> set[int]:
     """Return the ports of all HiSLIP addresses in a text."""
     return {port for _, port in find_hislip_addresses(text)}
+
+
+def find_vxi_11_names(text: str) -> list[str]:
+    """Return the names behind the hosts of all VXI-11 addresses in a text, such as inst0."""
+    return _VXI_11_ADDRESS.findall(text)
 
 
 def find_raw_ports(text: str) -> list[int]:

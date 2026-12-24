@@ -12,6 +12,7 @@ each fault. It does not replace the official conformance test.
 - Page for the LAN configuration
 - Identification document
 - Raw SCPI port
+- VXI-11: discovery and identification
 - HiSLIP: both modes, status byte, service request, device clear, locking, encryption, login
 
 ## Setup

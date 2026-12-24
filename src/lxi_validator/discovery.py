@@ -9,7 +9,7 @@ import re
 
 from .checks import ByHand, Failed, Registry, Skipped
 from .device import Device, NoAnswer
-from .features import find_hislip, find_scpi_raw
+from .features import find_hislip, find_scpi_raw, find_vxi_11
 from .identification import find_hislip_ports, load_document
 from .mdns import Service
 from .web import find_mdns_hostnames, load_page
@@ -18,6 +18,7 @@ _HTTP = "_http._tcp"
 _LXI = "_lxi._tcp"
 _HISLIP = "_hislip._tcp"
 _SCPI_RAW = "_scpi-raw._tcp"
+_VXI_11 = "_vxi-11._tcp"
 # The keys of the TXT record, and where the identification document has the same value
 _IDENTITY = {
     "manufacturer": "Manufacturer",
@@ -181,6 +182,20 @@ async def _scpi_raw(device: Device) -> None:
     await find_scpi_raw(device)
     if not any(service.type == _SCPI_RAW for service in services):
         raise Failed("The device does not announce it")
+
+
+# A device that only has the parts of VXI-11 for the discovery should not announce it
+@registry.recommendation("10.1.5.1-vxi11", "A device with VXI-11 announces _vxi-11._tcp")
+async def _vxi_11(device: Device) -> None:
+    services = await _load_services(device)
+    await find_vxi_11(device)
+    if not any(service.type == _VXI_11 for service in services):
+        raise Failed("The device does not announce it")
+
+
+@registry.rule("10.1.5.1-vxi11-identity", "The VXI-11 service has the identity of the device")
+async def _vxi_11_identity(device: Device) -> None:
+    await _check_identity(device, await _load_services(device, _VXI_11))
 
 
 @registry.rule("9.2.3", "The welcome page shows the hostname that the device really has")

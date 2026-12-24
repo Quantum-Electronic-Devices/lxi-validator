@@ -48,6 +48,7 @@ class Feature(StrEnum):
     HISLIP_OVERLAPPED = "hislip-overlapped"
     SCPI_RAW = "scpi-raw"
     SECURITY = "security"
+    VXI_11 = "vxi-11"
 
 
 class Unsupported(Skipped):

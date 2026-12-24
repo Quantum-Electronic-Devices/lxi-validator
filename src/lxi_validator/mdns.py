@@ -85,7 +85,7 @@ async def occupy(address: str, services: Iterable[Service]) -> AsyncIterator[Non
     looks for free names the next time.
     """
     loop = asyncio.get_running_loop()
-    interface = socket.inet_aton(_find_own_address(address))
+    interface = socket.inet_aton(find_own_address(address))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setblocking(False)
         # The operating system may have an mDNS service at this port
@@ -193,7 +193,7 @@ class _Client:
             sock.setsockopt(
                 socket.IPPROTO_IP,
                 socket.IP_MULTICAST_IF,
-                socket.inet_aton(_find_own_address(self._device)),
+                socket.inet_aton(find_own_address(self._device)),
             )
             identifier = secrets.randbits(16)
             question = _HEADER.pack(identifier, 0, 1, 0, 0, 0) + _write_name(name)
@@ -214,7 +214,8 @@ class _Client:
         return []
 
 
-def _find_own_address(device: str) -> str:
+def find_own_address(device: str) -> str:
+    """Return the address of this computer that the device sees."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         # This sends nothing. It only selects the network interface.
         sock.connect((device, MDNS_ADDRESS[1]))
