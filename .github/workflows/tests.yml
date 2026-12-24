@@ -68,12 +68,8 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
-    - name: Check the style
-      run: |
-        ruff check
-        ruff format --check
-    - name: Check the types
-      run: mypy
+    - name: Run the pre-commit hooks
+      run: pre-commit run --all-files --show-diff-on-failure
 
   smoke-test:
     name: Run smoke test
@@ -102,6 +98,7 @@ jobs:
     - name: Start a device that follows all rules
       run: |
         python tests/smoke_device.py > "${RUNNER_TEMP}/arguments" 2> "${RUNNER_TEMP}/device.log" &
+        # shellcheck disable=SC2016 # The inner shell expands it
         timeout 30s bash -c 'until test -s "${RUNNER_TEMP}/arguments"; do sleep 1; done'
     - name: Run the container against it, which must find no fault
       run: |

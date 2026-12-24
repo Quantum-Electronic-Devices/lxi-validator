@@ -74,10 +74,12 @@ Python 3.12 or newer.
 
     python -m pip install --require-hashes --only-binary :all: -r requirements-dev.txt
     python -m pip install --no-deps --no-build-isolation -e .
-    ruff check
-    ruff format --check
-    mypy
+    pre-commit install
+    pre-commit run --all-files
     pytest
+
+The hooks of pre-commit check the style and the types. After `pre-commit install`, they run before each
+commit. CI runs them too.
 
 After a change of the dependencies in `pyproject.toml`, write the files with the pinned versions again
 with [uv](https://docs.astral.sh/uv/):
