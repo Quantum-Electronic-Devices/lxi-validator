@@ -9,11 +9,12 @@ import ipaddress
 import re
 import socket
 
-from .checks import ByHand, Failed, Feature, Registry
+from .api import COMMON, require_api
+from .checks import ByHand, Failed, Feature, Registry, Skipped
 from .device import Device, insecure_context
-from .features import find_hislip, require_function
-from .identification import HISLIP, IPV6, load_document
-from .mdns import find_ipv6_addresses
+from .features import find_hislip, find_scpi_raw, require_function
+from .identification import HISLIP, IPV6, PATH, load_document
+from .mdns import find_ipv6_addresses, find_over_ipv6
 from .settings import check_fields
 from .web import Page, load_page, report_missing
 
@@ -88,13 +89,53 @@ async def _settings(device: Device) -> None:
     await check_fields(device, _FIELDS, _IPV6_LINK)
 
 
+@registry.rule("21.2.10", "The privacy mode of IPv6 can be turned on and off")
+async def _privacy(device: Device) -> None:
+    await require_function(device, Feature.IPV6, IPV6)
+    await check_fields(device, {"the privacy mode": r"privacy|temporary\s+address"}, _IPV6_LINK)
+
+
+@registry.rule("21.11.7", "IPv4 and IPv6 can be turned off")
+async def _switch(device: Device) -> None:
+    await require_function(device, Feature.IPV6, IPV6)
+    fields = {"a way to turn IPv4 or IPv6 off": r"\b(dis|en)abled?\b|\boff\b"}
+    await check_fields(device, fields, _IPV6_LINK)
+
+
+@registry.rule("21.4.2", "mDNS also works over IPv6")
+async def _mdns_over_ipv6(device: Device) -> None:
+    addresses = await _find_addresses(device)
+    hostnames = {service.hostname for service in await device.services()} - {None}
+    for hostname in hostnames:
+        if hostname and await find_over_ipv6(set(map(str, addresses)), hostname):
+            return
+    # A device that also has IPv4 may send everything over it
+    raise ByHand("There is no answer over IPv6. Check that there is one in a network without IPv4.")
+
+
 @registry.rule("21.11.1", "The welcome page is available over IPv6")
-async def _web_server(device: Device) -> None:
+async def _welcome_page_over_ipv6(device: Device) -> None:
+    await _get(device, "/lxi")
+
+
+@registry.rule("21.1.6", "The identification document is available over IPv6")
+async def _document_over_ipv6(device: Device) -> None:
+    await _get(device, PATH)
+
+
+@registry.rule("21.1.6-api", "The LXI API is available over IPv6")
+async def _api_over_ipv6(device: Device) -> None:
+    await _find_addresses(device)
+    await require_api(device)
+    await _get(device, COMMON.public_path)
+
+
+async def _get(device: Device, path: str) -> None:
     reader, writer = await _connect(device, device.https_port, encrypted=True)
     try:
         async with asyncio.timeout(device.timeout):
             writer.write(
-                f"GET /lxi HTTP/1.1\r\nHost: {device.host}\r\nConnection: close\r\n\r\n".encode()
+                f"GET {path} HTTP/1.1\r\nHost: {device.host}\r\nConnection: close\r\n\r\n".encode()
             )
             status = await reader.readline()
     except (OSError, ValueError) as error:
@@ -103,6 +144,31 @@ async def _web_server(device: Device) -> None:
         writer.close()
     if not re.match(rb"HTTP/1\.1 200\b", status):
         raise Failed(f"The web server answers {status.decode('latin-1').strip()!r}")
+
+
+@registry.rule("21.1.3", "The device can be controlled over IPv6")
+async def _control(device: Device) -> None:
+    await require_function(device, Feature.IPV6, IPV6)
+    ports = []
+    try:
+        ports.append((await find_hislip(device))[1])
+    except Skipped:
+        pass
+    try:
+        ports.append(await find_scpi_raw(device))
+    except Skipped:
+        pass
+    if not ports:
+        raise ByHand("Check that the device can be controlled over IPv6 with its own protocol")
+    for port in ports:
+        try:
+            _, writer = await _connect(device, port)
+        except Failed as error:
+            fault = error
+        else:
+            writer.close()
+            return
+    raise fault
 
 
 @registry.rule("21.1.7", "HiSLIP is available over IPv6")

@@ -9,12 +9,13 @@ import ipaddress
 import secrets
 import socket
 import struct
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Collection, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from enum import IntEnum
 
 MDNS_ADDRESS = ("224.0.0.251", 5353)
+MDNS_IPV6_ADDRESS = "ff02::fb"
 
 _HEADER = struct.Struct("!6H")
 _RECORD = struct.Struct("!HHIH")
@@ -86,6 +87,44 @@ async def find_ipv6_addresses(address: str, hostname: str) -> set[str]:
         for packet, offset, length in await _Client(address).ask(name, RecordType.AAAA)
         if length == 16
     }
+
+
+async def find_over_ipv6(addresses: Collection[str], hostname: str) -> bool:
+    """Ask over IPv6 for a hostname. Returns whether the device with these addresses answers."""
+    found = await asyncio.gather(
+        *(_ask_over_ipv6(index, addresses, hostname) for index, _ in socket.if_nameindex())
+    )
+    return any(found)
+
+
+async def _ask_over_ipv6(interface: int, addresses: Collection[str], hostname: str) -> bool:
+    loop = asyncio.get_running_loop()
+    name = tuple(hostname.encode().rstrip(b".").split(b"."))
+    question = _pack_question(name, RecordType.AAAA)
+    try:
+        with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sock:
+            sock.setblocking(False)
+            for _ in range(_ATTEMPTS):
+                target = (MDNS_IPV6_ADDRESS, MDNS_ADDRESS[1], 0, interface)
+                await loop.sock_sendto(sock, question, target)
+                try:
+                    async with asyncio.timeout(_WAIT):
+                        while True:
+                            packet, sender = await loop.sock_recvfrom(sock, 65535)
+                            is_device = sender[0].partition("%")[0] in addresses
+                            if is_device and _find_records(packet, name, RecordType.AAAA):
+                                return True
+                except TimeoutError:
+                    pass
+    except OSError:
+        # This interface has no IPv6
+        pass
+    return False
+
+
+def _pack_question(name: Name, type: RecordType) -> bytes:
+    header = _HEADER.pack(secrets.randbits(16), 0, 1, 0, 0, 0)
+    return header + _write_name(name) + struct.pack("!HH", type, _CLASS_IN)
 
 
 @asynccontextmanager
@@ -206,9 +245,7 @@ class _Client:
                 socket.IP_MULTICAST_IF,
                 socket.inet_aton(find_own_address(self._device)),
             )
-            identifier = secrets.randbits(16)
-            question = _HEADER.pack(identifier, 0, 1, 0, 0, 0) + _write_name(name)
-            question += struct.pack("!HH", type, _CLASS_IN)
+            question = _pack_question(name, type)
             for _ in range(_ATTEMPTS):
                 await loop.sock_sendto(sock, question, MDNS_ADDRESS)
                 try:

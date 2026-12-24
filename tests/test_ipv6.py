@@ -1,15 +1,17 @@
 import asyncio
 import errno
 import socket
+import struct
 import threading
 from collections.abc import Callable
 from http.server import ThreadingHTTPServer
+from socketserver import BaseRequestHandler, UDPServer
 from typing import Any
 
 import pytest
 from conftest import FakeDevice, Reply
 
-from lxi_validator import ipv6
+from lxi_validator import ipv6, mdns
 from lxi_validator.checks import Result, Status, run
 from lxi_validator.device import Device
 
@@ -18,8 +20,13 @@ PAGE = "GET /lxi"
 SETTINGS = "GET /settings"
 STABLE = "2001:db8::2"
 LINK_LOCAL = "fe80::2"
+DOCUMENT_CHECK = "21.1.6"
+API = "21.1.6-api"
+CONTROL = "21.1.3"
+MDNS = "21.4.2"
 WEB = "21.11.1"
 HISLIP = "21.1.7"
+CONNECTIONS = [DOCUMENT_CHECK, API, CONTROL, WEB, HISLIP]
 
 type Connect = Callable[..., Any]
 
@@ -39,7 +46,8 @@ def device(fake: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> FakeDevice:
         f"</IPAddress><IPAddress>{STABLE}</IPAddress></Interface>",
     )
     fake.replace(PAGE, "<td>192.168.1.2</td>", f"<td>192.168.1.2, {LINK_LOCAL}, {STABLE}</td>")
-    fake.replace(SETTINGS, "</form>", "IPv6 Address <input> Prefix Length <input></form>")
+    fields = "Address Prefix Length Privacy Mode Disabled"
+    fake.replace(SETTINGS, "</form>", f"IPv6 {fields}</form>")
     for service in fake.services.values():
         service.ipv6_address = STABLE
     connect: Connect = asyncio.open_connection
@@ -49,7 +57,11 @@ def device(fake: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> FakeDevice:
             host = "127.0.0.1"
         return await connect(host, *args, **kwargs)
 
+    async def find(addresses: set[str], hostname: str) -> bool:
+        return addresses >= {LINK_LOCAL} and hostname == "example.local."
+
     monkeypatch.setattr(asyncio, "open_connection", redirect)
+    monkeypatch.setattr(ipv6, "find_over_ipv6", find)
     return fake
 
 
@@ -87,7 +99,9 @@ def test_only_a_link_local_address(device: FakeDevice) -> None:
 def test_no_address(device: FakeDevice) -> None:
     for address in (STABLE, LINK_LOCAL):
         device.replace(DOCUMENT, f"<IPAddress>{address}</IPAddress>", "")
-    assert _others(device) == dict.fromkeys(["21.14", WEB, HISLIP], Status.FAILED)
+    assert _others(device) == dict.fromkeys(["21.14", *CONNECTIONS], Status.FAILED) | {
+        MDNS: Status.BY_HAND
+    }
 
 
 @pytest.mark.parametrize("address", [STABLE, LINK_LOCAL])
@@ -107,9 +121,52 @@ def test_no_aaaa_record(device: FakeDevice) -> None:
     assert _others(device) == {"21.4.3": Status.WARNING}
 
 
-def test_settings_without_the_prefix_length(device: FakeDevice) -> None:
-    device.replace(SETTINGS, "Prefix Length", "")
-    assert _others(device) == {"21.11.6": Status.FAILED}
+@pytest.mark.parametrize(
+    ("setting", "check"),
+    [("Prefix Length", "21.11.6"), ("Privacy Mode", "21.2.10"), ("Disabled", "21.11.7")],
+)
+def test_missing_setting(device: FakeDevice, setting: str, check: str) -> None:
+    device.replace(SETTINGS, setting, "")
+    assert _others(device) == {check: Status.FAILED}
+
+
+def test_no_mdns_over_ipv6(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def find(*args: object) -> bool:
+        return False
+
+    monkeypatch.setattr(ipv6, "find_over_ipv6", find)
+    assert _others(device) == {MDNS: Status.BY_HAND}
+
+
+def test_device_without_the_api(device: FakeDevice) -> None:
+    del device.replies["GET /lxi/common-configuration"]
+    del device.replies["GET /lxi/api/common-configuration"]
+    del device.replies["GET /lxi/device-specific-configuration"]
+    del device.replies["GET /lxi/api/device-specific-configuration"]
+    device.realm = "other"
+    assert _others(device) == {API: Status.SKIPPED}
+
+
+def test_control_only_with_the_raw_scpi_port(
+    device: FakeDevice, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HiSLIP only uses IPv4, but one way to control the device is enough."""
+    port = device.https.server_port
+    device.replace(
+        DOCUMENT,
+        "</InstrumentAddressString>",
+        "</InstrumentAddressString>"
+        f"<InstrumentAddressString>TCPIP::192.168.1.2::{port}::SOCKET</InstrumentAddressString>",
+    )
+    connect: Connect = asyncio.open_connection
+
+    async def refuse_hislip(host: str, port: int, **kwargs: Any) -> Any:
+        if port == device.hislip.port:
+            raise ConnectionRefusedError(errno.ECONNREFUSED, "Refused")
+        return await connect(host, port, **kwargs)
+
+    monkeypatch.setattr(asyncio, "open_connection", refuse_hislip)
+    assert _others(device) == {HISLIP: Status.FAILED}
 
 
 def test_separate_page_for_ipv6(device: FakeDevice) -> None:
@@ -125,7 +182,7 @@ def test_servers_that_only_use_ipv4(device: FakeDevice, monkeypatch: pytest.Monk
         raise ConnectionRefusedError(errno.ECONNREFUSED, "Refused")
 
     monkeypatch.setattr(asyncio, "open_connection", refuse)
-    assert _others(device) == {WEB: Status.FAILED, HISLIP: Status.FAILED}
+    assert _others(device) == dict.fromkeys(CONNECTIONS, Status.FAILED)
 
 
 def test_computer_without_ipv6(device: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -133,7 +190,7 @@ def test_computer_without_ipv6(device: FakeDevice, monkeypatch: pytest.MonkeyPat
         raise OSError(errno.ENETUNREACH, "No way")
 
     monkeypatch.setattr(asyncio, "open_connection", fail)
-    assert _others(device) == {WEB: Status.BY_HAND, HISLIP: Status.BY_HAND}
+    assert _others(device) == dict.fromkeys(CONNECTIONS, Status.BY_HAND)
 
 
 def test_other_web_page(device: FakeDevice) -> None:
@@ -163,6 +220,34 @@ def test_real_connection(device: FakeDevice) -> None:
     with _Ipv6Server(("::1", device.https.server_port), handler) as server:
         threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
         try:
-            assert _others(device) == {HISLIP: Status.FAILED}
+            assert _others(device) == dict.fromkeys([CONTROL, HISLIP], Status.FAILED)
         finally:
             server.shutdown()
+
+
+class _MdnsServer(UDPServer):
+    address_family = socket.AF_INET6
+
+
+@pytest.mark.skipif(not _has_ipv6(), reason="This computer has no IPv6")
+@pytest.mark.parametrize("address", ["::1", STABLE])
+def test_real_mdns(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
+    """Only the answer of the device itself counts."""
+
+    class Handler(BaseRequestHandler):
+        def handle(self) -> None:
+            packet, sock = self.request
+            header = packet[:2] + struct.pack("!5H", 0x8400, 1, 1, 0, 0)
+            record = struct.pack("!3HIH", 0xC00C, 28, 1, 10, 16) + bytes(16)
+            sock.sendto(header + packet[12:] + record, self.client_address)
+
+    monkeypatch.setattr(mdns, "_WAIT", 0.05)
+    monkeypatch.setattr(mdns, "MDNS_IPV6_ADDRESS", "::1")
+    with _MdnsServer(("::1", 0), Handler) as server:
+        monkeypatch.setattr(mdns, "MDNS_ADDRESS", ("", server.server_address[1]))
+        threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
+        try:
+            is_found = asyncio.run(mdns.find_over_ipv6({address}, "example.local."))
+        finally:
+            server.shutdown()
+    assert is_found == (address == "::1")
