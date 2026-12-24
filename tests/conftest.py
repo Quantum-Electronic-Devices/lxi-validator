@@ -188,6 +188,14 @@ class FakeDevice:
         )
         return {result.check.id: result for result in await run(CHECKS, device, known_faults)}
 
+    def write(self, path: str, content: bytes) -> Reply:
+        """Store a configuration and return the answer. A test can replace this."""
+        if not content.endswith(b">"):
+            return Reply(400, "application/xml", PROBLEM)
+        text = content.decode().replace('HSMPresent="true"', 'HSMPresent="false"')
+        self.replies[f"GET {path}"] = Reply(200, "application/xml", text)
+        return Reply(200, "text/plain", "")
+
     def close(self) -> None:
         self.hislip.close()
         for server in (self.https, self.http, self.mdns):
@@ -247,6 +255,9 @@ class FakeDevice:
                     reply = fake.http_refusal
                 elif (is_api or self.path == "/settings") and not self._is_logged_in():
                     reply = fake.refusal
+                elif self.command == "PUT" and is_api:
+                    length = int(self.headers.get("Content-Length", 0))
+                    reply = fake.write(self.path, self.rfile.read(length))
                 body = reply.body.encode() if isinstance(reply.body, str) else reply.body
                 body = body.replace(b"PORT", str(fake.https.server_port).encode())
                 self.send_response(reply.status)

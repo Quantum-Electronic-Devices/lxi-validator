@@ -59,6 +59,7 @@ class Device:
         http_port: int = HTTP_PORT,
         timeout: float = 10,
         conflict_seconds: float | None = None,
+        allow_changes: bool = False,
         user: str = DEFAULT_USER,
         password: str = "",
     ) -> None:
@@ -70,6 +71,8 @@ class Device:
         """How long to take the names of the device, or None to leave them alone."""
         self.names_after_conflict: tuple[Service, Service] | None = None
         """A service before and after the names were taken."""
+        self.allow_changes = allow_changes
+        """Whether checks may write to the device."""
         self.user = user
         self.password = password
         """Empty if it is unknown."""
@@ -122,6 +125,7 @@ class Device:
         http2: bool = False,
         login: tuple[str, str] | None = None,
         headers: Mapping[str, str] | None = None,
+        content: bytes | None = None,
     ) -> Answer:
         """Send a request, with a user and a password if they are given. Raises NoAnswer."""
         try:
@@ -137,7 +141,7 @@ class Device:
                     auth=login,
                     headers=headers,
                 ) as client,
-                client.stream(method, url) as response,
+                client.stream(method, url, content=content) as response,
             ):
                 body = b""
                 async for chunk in response.aiter_bytes():

@@ -11,7 +11,7 @@ each fault. It does not replace the official conformance test.
 - Welcome page
 - Page for the LAN configuration
 - Identification document
-- LXI API: reading the configuration, login
+- LXI API: reading and writing the configuration, login
 - LXI Security: unsecure mode, ciphers, reading the certificates
 - Raw SCPI port
 - VXI-11: discovery and identification
@@ -36,6 +36,10 @@ device breaks a rule. A recommendation that it does not follow is only a warning
 then gets new names and keeps them, so this is off by default. Restart the device during this time if
 it only looks for conflicts when it starts.
 
+`--allow-changes` also checks writing: the validator reads the configuration through the LXI API and
+sends it back. This needs the password too. Don't use it on a device whose settings you can't restore.
+If the device keeps a fixed address for the time without DHCP, the current address replaces it.
+
 Optional features are checked if the device claims to have them, and have to work then. Otherwise
 they are skipped. To require some of them, name them with `--require` or in an environment variable:
 
@@ -43,7 +47,7 @@ they are skipped. To require some of them, name them with `--require` or in an e
 
 Some checks have to log in to the device. For them, put the password into the environment variable
 `LXI_VALIDATOR_PASSWORD`, and use `--user` if the user is not `admin`. Without a password they are
-skipped. They only read the settings:
+skipped. They only read the settings, unless you use `--allow-changes`:
 
     docker run --rm --network host --env LXI_VALIDATOR_PASSWORD ghcr.io/quantum-electronic-devices/lxi-validator 192.168.1.2
 

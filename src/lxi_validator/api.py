@@ -1,7 +1,7 @@
 """Checks of the LXI API for the configuration (LXI API Extended Function 1.1, chapter 23.10).
 
 They only read the configuration. The one attempt to change it has no login and no content, so a
-device can't do anything with it.
+device can't do anything with it. The checks that write are in api_changes.py.
 """
 
 import secrets
@@ -25,7 +25,7 @@ from .identification import (
 _REALM = "LXI-API"
 
 
-class _Kind(NamedTuple):
+class Kind(NamedTuple):
     """One of the two documents with the configuration."""
 
     path: str
@@ -48,9 +48,9 @@ class _Kind(NamedTuple):
         return f"/lxi/schemas/{self.schema}/1.0"
 
 
-_COMMON = _Kind("common-configuration", "LXICommonConfiguration")
-_DEVICE = _Kind("device-specific-configuration", "LXIDeviceSpecificConfiguration")
-_KINDS = (_COMMON, _DEVICE)
+COMMON = Kind("common-configuration", "LXICommonConfiguration")
+DEVICE_SPECIFIC = Kind("device-specific-configuration", "LXIDeviceSpecificConfiguration")
+KINDS = (COMMON, DEVICE_SPECIFIC)
 
 registry = Registry()
 
@@ -66,11 +66,16 @@ def parse_document(answer: Answer, schema: str) -> etree._Element:
     return root
 
 
-async def get_with_login(device: Device, url: str) -> Answer:
-    """Return an answer that needs a login. Without a password, the check is skipped."""
+def get_login(device: Device) -> tuple[str, str]:
+    """Return the user and the password. Without a password, the check is skipped."""
     if not device.password:
         raise Skipped("This needs the password, in the variable LXI_VALIDATOR_PASSWORD")
-    answer = await send(device, "GET", url, login=(device.user, device.password))
+    return device.user, device.password
+
+
+async def get_with_login(device: Device, url: str) -> Answer:
+    """Return an answer that needs a login. Without a password, the check is skipped."""
+    answer = await send(device, "GET", url, login=get_login(device))
     if answer.status in (401, 403):
         raise ByHand(
             f"The device refuses the user {device.user!r}. Use one who has access to the LXI API."
@@ -80,13 +85,13 @@ async def get_with_login(device: Device, url: str) -> Answer:
     return answer
 
 
-async def _require_api(device: Device) -> None:
+async def require_api(device: Device) -> None:
     """Skip the check if nothing on the device looks like the LXI API."""
     document = await find_document(device)
     # LXI Security is the function that needs the API
     if document is not None and SECURITY in document.functions:
         return
-    for kind in _KINDS:
+    for kind in KINDS:
         try:
             if kind.schema.encode() in (await device.get(device.url(kind.public_path))).body:
                 return
@@ -97,13 +102,13 @@ async def _require_api(device: Device) -> None:
     raise Unsupported(Feature.LXI_API, "The device does not claim to have the LXI API")
 
 
-async def _read(device: Device, kind: _Kind) -> etree._Element:
+async def _read(device: Device, kind: Kind) -> etree._Element:
     return parse_document(await get_url(device, device.url(kind.public_path)), kind.schema)
 
 
-async def _load(device: Device, kind: _Kind) -> etree._Element:
+async def _load(device: Device, kind: Kind) -> etree._Element:
     """Return a document for a check that builds on it, or skip that check."""
-    await _require_api(device)
+    await require_api(device)
     try:
         return await _read(device, kind)
     except Failed as error:
@@ -112,32 +117,32 @@ async def _load(device: Device, kind: _Kind) -> etree._Element:
 
 async def load_common(device: Device) -> etree._Element:
     """Return the common configuration for a check that builds on it, or skip that check."""
-    return await _load(device, _COMMON)
+    return await _load(device, COMMON)
 
 
 @registry.rule("23.10.8", "The common configuration is available and valid")
 async def _common(device: Device) -> None:
-    await _require_api(device)
-    await _read(device, _COMMON)
+    await require_api(device)
+    await _read(device, COMMON)
 
 
 @registry.rule("23.10.10", "The device-specific configuration is available and valid")
 async def _device_specific(device: Device) -> None:
-    await _require_api(device)
-    await _read(device, _DEVICE)
+    await require_api(device)
+    await _read(device, DEVICE_SPECIFIC)
 
 
 @registry.rule("23.10.6.3-api", "The schemas of the configuration are available on the device")
 async def _schemas(device: Device) -> None:
-    await _require_api(device)
-    for kind in _KINDS:
+    await require_api(device)
+    for kind in KINDS:
         check_schema(await get_url(device, device.url(kind.schema_path)), kind.namespace)
 
 
 @registry.rule("23.10.1-http", "A device with HTTP offers the configuration there as well")
 async def _without_encryption(device: Device) -> None:
-    await _require_api(device)
-    for kind in _KINDS:
+    await require_api(device)
+    for kind in KINDS:
         url = device.url(kind.public_path, encrypted=False)
         try:
             answer = await device.get(url)
@@ -154,8 +159,8 @@ async def _without_encryption(device: Device) -> None:
 @registry.rule("23.10.8.1", "The public configuration does not contain the users")
 async def _no_users(device: Device) -> None:
     root = await load_common(device)
-    if root.find(f".//{{{_COMMON.namespace}}}ClientCredential") is not None:
-        raise Failed(f"{_COMMON.public_path} contains ClientCredential elements")
+    if root.find(f".//{{{COMMON.namespace}}}ClientCredential") is not None:
+        raise Failed(f"{COMMON.public_path} contains ClientCredential elements")
 
 
 @registry.rule("23.12.2.2", "The configuration describes the network and HTTPS")
@@ -173,17 +178,17 @@ async def _interface_name(device: Device) -> None:
     root = await load_common(device)
     # LXI is the name if there is none
     names = {interface.get("name", "LXI") for interface in root.iterfind(step("Interface"))}
-    name = (await _load(device, _DEVICE)).get("name")
+    name = (await _load(device, DEVICE_SPECIFIC)).get("name")
     if name is None:
-        raise Failed(f"The attribute name is missing at {_DEVICE.public_path}")
+        raise Failed(f"The attribute name is missing at {DEVICE_SPECIFIC.public_path}")
     if name not in names:
-        raise Failed(f"{_DEVICE.public_path} is about {name!r}, which is not an interface")
+        raise Failed(f"{DEVICE_SPECIFIC.public_path} is about {name!r}, which is not an interface")
 
 
 @registry.rule("23.10.1-encryption", "The addresses below /lxi/api need encryption")
 async def _needs_encryption(device: Device) -> None:
-    await _require_api(device)
-    for kind in _KINDS:
+    await require_api(device)
+    for kind in KINDS:
         try:
             answer = await device.get(device.url(kind.protected_path, encrypted=False))
         except NoAnswer:
@@ -196,9 +201,9 @@ async def _needs_encryption(device: Device) -> None:
 
 @registry.rule("23.10.1.3", "The addresses below /lxi/api need a login")
 async def _needs_login(device: Device) -> None:
-    await _require_api(device)
+    await require_api(device)
     wrong = secrets.token_urlsafe()
-    for kind in _KINDS:
+    for kind in KINDS:
         url = device.url(kind.protected_path)
         answers = {
             "Reading without a login": await send(device, "GET", url),
@@ -213,8 +218,8 @@ async def _needs_login(device: Device) -> None:
 
 @registry.rule("23.10.1.2", "The LXI API offers the Basic login, with the realm LXI-API")
 async def _realm(device: Device) -> None:
-    await _require_api(device)
-    for kind in _KINDS:
+    await require_api(device)
+    for kind in KINDS:
         answer = await send(device, "GET", device.url(kind.protected_path))
         if not answer.has_basic_login:
             raise Failed(f"{answer.url} does not ask for a Basic login")
@@ -224,8 +229,8 @@ async def _realm(device: Device) -> None:
 
 @registry.rule("23.10.4.4-api", "A missing login gets an LXIProblemDetails document")
 async def _problem(device: Device) -> None:
-    await _require_api(device)
-    answer = await send(device, "GET", device.url(_COMMON.protected_path))
+    await require_api(device)
+    answer = await send(device, "GET", device.url(COMMON.protected_path))
     if not 400 <= answer.status < 500:
         raise Skipped("The device does not ask for a login")
     check_problem(answer)
@@ -233,11 +238,11 @@ async def _problem(device: Device) -> None:
 
 @registry.rule("23.10.8-login", "With a login, the configuration is available without passwords")
 async def _with_login(device: Device) -> None:
-    await _require_api(device)
-    for kind in _KINDS:
+    await require_api(device)
+    for kind in KINDS:
         url = device.url(kind.protected_path)
         root = parse_document(await get_with_login(device, url), kind.schema)
-        for credential in root.iterfind(f".//{{{_COMMON.namespace}}}ClientCredential"):
+        for credential in root.iterfind(f".//{{{COMMON.namespace}}}ClientCredential"):
             if "password" in credential.attrib or credential.find(step("Password")) is not None:
                 raise Failed(f"{url} contains a password")
 
@@ -248,7 +253,7 @@ def _namespace(schema: str) -> str:
 
 def step(name: str) -> str:
     """The name of an element of the common configuration."""
-    return f"{{{_COMMON.namespace}}}{name}"
+    return f"{{{COMMON.namespace}}}{name}"
 
 
 async def send(
@@ -258,8 +263,9 @@ async def send(
     *,
     login: tuple[str, str] | None = None,
     headers: dict[str, str] | None = None,
+    content: bytes | None = None,
 ) -> Answer:
     try:
-        return await device.request(method, url, login=login, headers=headers)
+        return await device.request(method, url, login=login, headers=headers, content=content)
     except NoAnswer as error:
         raise Failed(str(error)) from error
