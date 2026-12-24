@@ -41,7 +41,7 @@ _CLOCK_FIELDS = {
     "the IEEE 1588 version": r"\bversion\b",
 }
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("9.4-sync", "The welcome page links to the sync configuration")

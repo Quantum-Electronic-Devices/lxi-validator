@@ -19,7 +19,7 @@ _REQUEST = {socket.AF_INET: 8, socket.AF_INET6: 128}
 _REPLY = {socket.AF_INET: 0, socket.AF_INET6: 129}
 _PROTOCOL = {socket.AF_INET: socket.IPPROTO_ICMP, socket.AF_INET6: socket.IPPROTO_ICMPV6}
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("8.2", "The device answers to a ping")

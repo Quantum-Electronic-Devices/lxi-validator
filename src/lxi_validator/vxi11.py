@@ -25,7 +25,7 @@ _REASON_END = 4
 _MAX_READS = 100
 _DISCOVERY_SECONDS = 1
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("10.1-vxi11", "The device answers to the discovery with VXI-11 within a second")

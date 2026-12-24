@@ -3,10 +3,10 @@ import errno
 import socket
 import struct
 import threading
-from collections.abc import Callable
 from http.server import ThreadingHTTPServer
 from socketserver import BaseRequestHandler, UDPServer
-from typing import Any
+from ssl import SSLContext
+from typing import override
 
 import pytest
 from conftest import FakeDevice, Reply
@@ -28,7 +28,7 @@ WEB = "21.11.1"
 HISLIP = "21.1.7"
 CONNECTIONS = [DOCUMENT_CHECK, API, CONTROL, WEB, HISLIP]
 
-type Connect = Callable[..., Any]
+type Streams = tuple[asyncio.StreamReader, asyncio.StreamWriter]
 
 
 @pytest.fixture
@@ -50,12 +50,12 @@ def device(fake: FakeDevice, monkeypatch: pytest.MonkeyPatch) -> FakeDevice:
     fake.replace(SETTINGS, "</form>", f"IPv6 {fields}</form>")
     for service in fake.services.values():
         service.ipv6_address = STABLE
-    connect: Connect = asyncio.open_connection
+    connect = asyncio.open_connection
 
-    async def redirect(host: str, *args: Any, **kwargs: Any) -> Any:
+    async def redirect(host: str, port: int, *, ssl: SSLContext | None = None) -> Streams:
         if host == STABLE or host.startswith(f"{LINK_LOCAL}%"):
             host = "127.0.0.1"
-        return await connect(host, *args, **kwargs)
+        return await connect(host, port, ssl=ssl)
 
     async def find(addresses: set[str], hostname: str) -> bool:
         return addresses >= {LINK_LOCAL} and hostname == "example.local."
@@ -158,12 +158,12 @@ def test_control_only_with_the_raw_scpi_port(
         "</InstrumentAddressString>"
         f"<InstrumentAddressString>TCPIP::192.168.1.2::{port}::SOCKET</InstrumentAddressString>",
     )
-    connect: Connect = asyncio.open_connection
+    connect = asyncio.open_connection
 
-    async def refuse_hislip(host: str, port: int, **kwargs: Any) -> Any:
+    async def refuse_hislip(host: str, port: int, *, ssl: SSLContext | None = None) -> Streams:
         if port == device.hislip.port:
             raise ConnectionRefusedError(errno.ECONNREFUSED, "Refused")
-        return await connect(host, port, **kwargs)
+        return await connect(host, port, ssl=ssl)
 
     monkeypatch.setattr(asyncio, "open_connection", refuse_hislip)
     assert _others(device) == {HISLIP: Status.FAILED}
@@ -235,6 +235,7 @@ def test_real_mdns(monkeypatch: pytest.MonkeyPatch, address: str) -> None:
     """Only the answer of the device itself counts."""
 
     class Handler(BaseRequestHandler):
+        @override
         def handle(self) -> None:
             packet, sock = self.request
             header = packet[:2] + struct.pack("!5H", 0x8400, 1, 1, 0, 0)

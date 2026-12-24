@@ -1,11 +1,10 @@
 import asyncio
-from typing import Any
 
 import pytest
 from conftest import ENTRIES, FakeDevice
 
 from lxi_validator.checks import Status
-from lxi_validator.mdns import _find_records, _read_name
+from lxi_validator.mdns import RecordType, _find_records, _read_name
 
 
 @pytest.mark.parametrize(
@@ -32,7 +31,7 @@ from lxi_validator.mdns import _find_records, _read_name
     ],
 )
 def test_broken_rule(
-    fake: FakeDevice, service: str, attribute: str, value: Any, check: str
+    fake: FakeDevice, service: str, attribute: str, value: object, check: str
 ) -> None:
     setattr(fake.services[service], attribute, value)
     assert asyncio.run(fake.check())[check].status is Status.FAILED
@@ -83,4 +82,4 @@ def test_name_that_points_to_itself() -> None:
 def test_damaged_packet() -> None:
     header = b"\0\0\x84\0\0\0\0\1\0\0\0\0"
     for rest in (b"", b"\5ab", b"\xc0\x0c", b"\0\0\x01\0\x01\0\0\0\0\0\x04\x7f"):
-        assert _find_records(header + rest, (), 1) == []  # type: ignore[arg-type]
+        assert _find_records(header + rest, (), RecordType.A) == []

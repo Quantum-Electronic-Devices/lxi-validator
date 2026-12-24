@@ -21,24 +21,24 @@ _MAC_ADDRESS = re.compile(r"\b[0-9A-F]{2}([-:])(?:[0-9A-F]{2}\1){4}[0-9A-F]{2}\b
 _IPV4_ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}\b")
 SETTINGS = re.compile(r"\b(lan|network|ip|config\w*|settings?)\b", re.IGNORECASE)
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 class Page:
     """A web page, as a browser would show it."""
 
     def __init__(self, answer: Answer) -> None:
-        self.url = answer.url
+        self.url: str = answer.url
         parser = html5lib.HTMLParser(namespaceHTMLElements=False)
         self.root: Element = parser.parse(answer.body, transport_encoding=answer.charset)
-        self.errors = [
+        self.errors: list[str] = [
             f"Line {position[0]}: {HTML_ERRORS[code] % values}"
             for position, code, values in parser.errors
         ]
-        self.title = " ".join(self.root.findtext("head/title", "").split())
+        self.title: str = " ".join(self.root.findtext("head/title", "").split())
         body = self.root.find("body")
         # One line for each piece of text, so that neighbouring table cells stay apart
-        self.text = "" if body is None else "\n".join(_texts(body))
+        self.text: str = "" if body is None else "\n".join(_texts(body))
 
     def has(self, *tags: str) -> bool:
         return any(self.root.find(f".//{tag}") is not None for tag in tags)
@@ -86,7 +86,9 @@ class Page:
 def _texts(element: Element) -> Iterator[str]:
     if element.tag in ("script", "style", "template"):
         return
-    if isinstance(element.tag, str) and element.text and element.text.strip():
+    # In a comment, this is a function
+    tag: object = element.tag
+    if isinstance(tag, str) and element.text and element.text.strip():
         yield " ".join(element.text.split())
     for child in element:
         yield from _texts(child)

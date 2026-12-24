@@ -27,7 +27,7 @@ _FIELDS = {
 # Names that fit the LAN configuration better than just "Settings"
 _LAN = re.compile(r"\b(lan|network|ip)\b", re.IGNORECASE)
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 async def _find_page(

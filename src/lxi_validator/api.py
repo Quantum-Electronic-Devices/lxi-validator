@@ -52,7 +52,7 @@ COMMON = Kind("common-configuration", "LXICommonConfiguration")
 DEVICE_SPECIFIC = Kind("device-specific-configuration", "LXIDeviceSpecificConfiguration")
 KINDS = (COMMON, DEVICE_SPECIFIC)
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 def parse_document(answer: Answer, schema: str) -> etree._Element:

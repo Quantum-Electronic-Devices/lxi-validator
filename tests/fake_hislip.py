@@ -229,11 +229,12 @@ class _Session:
 
     async def _wait_for_lock(self, key: bytes, milliseconds: int) -> None:
         assert self.asynchronous is not None
-        for _ in range(milliseconds // 10 + 1):
-            result = self._lock(key)
+        result = self._lock(key)
+        for _ in range(milliseconds // 10):
             if result:
                 break
             await asyncio.sleep(0.01)
+            result = self._lock(key)
         self.asynchronous.write(_pack(5, result))
 
     def _lock(self, key: bytes) -> int:

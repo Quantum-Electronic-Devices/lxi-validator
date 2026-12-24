@@ -25,7 +25,7 @@ _LITERALS = "LXILiterals"
 _UNSECURE = re.compile(r"\b(unsecured?|insecure|not\s+secure)\b", re.IGNORECASE)
 _GUID = re.compile(r"[A-Za-z0-9-]+")
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 async def _require_security(device: Device) -> None:

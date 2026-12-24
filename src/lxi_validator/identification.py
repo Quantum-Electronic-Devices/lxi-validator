@@ -54,7 +54,7 @@ _RAW_ADDRESS = re.compile(r"TCPIP::(?:\[[^]\s]+\]|[^:\s]+)::(\d+)::SOCKET", re.I
 # Programs only reach the event log with the driver
 _CHECKED_FUNCTIONS = _EXTENDED_FUNCTIONS - {"LXI Event Log"}
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 class Document:

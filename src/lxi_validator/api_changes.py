@@ -28,7 +28,7 @@ _POLL_SECONDS = 1.0
 _PENDING = "LXIPendingDetails"
 _HSM = "HSMPresent"
 
-registry = Registry()
+registry: Registry = Registry()
 
 
 @registry.rule("23.10.9", "The common configuration can be written")

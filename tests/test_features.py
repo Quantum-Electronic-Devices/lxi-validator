@@ -2,6 +2,7 @@ import asyncio
 import threading
 from collections.abc import Iterator
 from socketserver import StreamRequestHandler, TCPServer
+from typing import override
 
 import pytest
 from conftest import FakeDevice, FakeService
@@ -13,17 +14,21 @@ from lxi_validator.checks import Status
 DOCUMENT = "GET /lxi/identification"
 
 
-@pytest.fixture
-def raw_port() -> Iterator[TCPServer]:
-    """A raw SCPI port. The attribute answer is what it says."""
+class _RawPort(TCPServer):
+    """A raw SCPI port, with its answer to each question."""
 
+    answer = b"Example Maker,Model 1,42,1.0\n"
+
+
+@pytest.fixture
+def raw_port() -> Iterator[_RawPort]:
     class Handler(StreamRequestHandler):
+        @override
         def handle(self) -> None:
             if self.rfile.readline() == b"*IDN?\n":
-                self.wfile.write(server.answer)  # type: ignore[attr-defined]
+                self.wfile.write(server.answer)
 
-    server = TCPServer(("127.0.0.1", 0), Handler)
-    server.answer = b"Example Maker,Model 1,42,1.0\n"  # type: ignore[attr-defined]
+    server = _RawPort(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, args=[0.01], daemon=True).start()
     yield server
     server.shutdown()
@@ -56,7 +61,7 @@ def test_every_claim_counts(fake: FakeDevice, is_announced: bool) -> None:
 
 
 @pytest.mark.parametrize("is_announced", [True, False])
-def test_raw_port(fake: FakeDevice, raw_port: TCPServer, is_announced: bool) -> None:
+def test_raw_port(fake: FakeDevice, raw_port: _RawPort, is_announced: bool) -> None:
     port = raw_port.server_address[1]
     if is_announced:
         fake.services["raw"] = FakeService("_scpi-raw._tcp", port)
@@ -68,7 +73,7 @@ def test_raw_port(fake: FakeDevice, raw_port: TCPServer, is_announced: bool) -> 
             f"<InstrumentAddressString>TCPIP::example.local::{port}::SOCKET",
         )
     assert asyncio.run(fake.check())["10.4.3.10-idn"].status is Status.PASSED
-    raw_port.answer = b"Hello\n"  # type: ignore[attr-defined]
+    raw_port.answer = b"Hello\n"
     assert asyncio.run(fake.check())["10.4.3.10-idn"].status is Status.FAILED
     raw_port.server_close()
     assert asyncio.run(fake.check())["10.4.3.10-idn"].status is Status.FAILED
