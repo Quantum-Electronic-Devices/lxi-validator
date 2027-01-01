@@ -804,9 +804,9 @@ trustme==1.2.1 \
     --hash=sha256:6528ba2bbc7f2db41f33825c8dd13e3e3eb9d334ba0f909713c8c3139f4ae47f \
     --hash=sha256:d768e5fc57c86dfc5ec9365102e9b092541cd6954b35d8c1eea01a84f35a762a
     # via lxi-validator (pyproject.toml:test)
-types-html5lib==1.1.11.20261218 \
-    --hash=sha256:c03427809c9a93e0214c0f9e14702f417b5033be5c66090691253b815bf8849b \
-    --hash=sha256:d15bcd60eca164ff2ad7857aa13fcbfd939a63594b021d4293bfe4271309200b
+types-html5lib==1.1.11.20261226 \
+    --hash=sha256:1a75bbe1df98163a6d46610b1bb17bc74e78d7b481e4958e310f9268bb6a1393 \
+    --hash=sha256:9c223eb93c868e4e8ae6b912b4e9380c40de406d19181ef238c73f1d8a0d513c
     # via lxi-validator (pyproject.toml:lint)
 types-webencodings==0.6.0.20261223 \
     --hash=sha256:4e00476e4875c5ad383190b10ff82b110c2904d731ba33c1fbfd5e9dc9e9f873 \
